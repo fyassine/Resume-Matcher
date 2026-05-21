@@ -95,6 +95,8 @@ function normalizeResumeId(resumeId: string): string {
   return normalized;
 }
 
+export type ApplicationStatus = 'not_applied' | 'in_progress' | 'applied';
+
 export interface ResumeListItem {
   resume_id: string;
   filename: string | null;
@@ -104,6 +106,10 @@ export interface ResumeListItem {
   created_at: string;
   updated_at: string;
   title?: string | null;
+  targetJobTitle?: string | null;
+  targetCompany?: string | null;
+  application_status?: ApplicationStatus;
+  applied_at?: string | null;
   // Optional lightweight snippet of associated job description (populated client-side)
   jobSnippet?: string;
 }
@@ -218,7 +224,8 @@ export async function updateResume(
 export function getResumePdfUrl(
   resumeId: string,
   settings?: TemplateSettings,
-  locale?: Locale
+  locale?: Locale,
+  photoUrl?: string
 ): string {
   const normalizedId = normalizeResumeId(resumeId);
   const params = new URLSearchParams();
@@ -247,6 +254,9 @@ export function getResumePdfUrl(
   if (locale) {
     params.set('lang', locale);
   }
+  if (photoUrl) {
+    params.set('photoUrl', photoUrl);
+  }
 
   return `${API_BASE}/resumes/${encodeURIComponent(normalizedId)}/pdf?${params.toString()}`;
 }
@@ -254,9 +264,10 @@ export function getResumePdfUrl(
 export async function downloadResumePdf(
   resumeId: string,
   settings?: TemplateSettings,
-  locale?: Locale
+  locale?: Locale,
+  photoUrl?: string
 ): Promise<Blob> {
-  const url = getResumePdfUrl(resumeId, settings, locale);
+  const url = getResumePdfUrl(resumeId, settings, locale, photoUrl);
   const res = await apiFetch(url);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -301,6 +312,37 @@ export async function renameResume(resumeId: string, title: string): Promise<voi
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to rename resume (status ${res.status}): ${text}`);
   }
+}
+
+/** Updates the application status (and timestamps applied_at server-side). */
+export async function updateApplicationStatus(
+  resumeId: string,
+  status: ApplicationStatus
+): Promise<ResumeListItem> {
+  const res = await apiPatch(`/resumes/${encodeURIComponent(resumeId)}/application-status`, {
+    status,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to update application status (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as ResumeListItem;
+}
+
+export interface ExportApplicationsRequest {
+  remarks?: Record<string, string>;
+  photoUrl?: string;
+  locale?: Locale;
+}
+
+/** Triggers a server-side export of all tailored resumes as a ZIP (XLSX + PDFs). */
+export async function exportApplications(body: ExportApplicationsRequest): Promise<Blob> {
+  const res = await apiPost('/resumes/export', body, 240_000);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to export applications (status ${res.status}): ${text}`);
+  }
+  return await res.blob();
 }
 
 /** Downloads cover letter as PDF */

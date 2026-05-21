@@ -17,6 +17,8 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 import Settings from 'lucide-react/dist/esm/icons/settings';
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle';
+import Upload from 'lucide-react/dist/esm/icons/upload';
+import X from 'lucide-react/dist/esm/icons/x';
 
 import {
   fetchResume,
@@ -24,8 +26,12 @@ import {
   deleteResume,
   retryProcessing,
   fetchJobDescription,
+  updateApplicationStatus,
+  exportApplications,
   type ResumeListItem,
+  type ApplicationStatus,
 } from '@/lib/api/resume';
+import { downloadBlobAsFile } from '@/lib/utils/download';
 import { useStatusCache } from '@/lib/context/status-cache';
 
 type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed' | 'loading';
@@ -38,6 +44,12 @@ export default function DashboardPage() {
   const [tailoredResumes, setTailoredResumes] = useState<ResumeListItem[]>([]);
   const [isRetrying, setIsRetrying] = useState(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [companyFilter, setCompanyFilter] = useState<string>('__all__');
+  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | '__all__'>('__all__');
+  const [isExporting, setIsExporting] = useState(false);
   const router = useRouter();
 
   // Status cache for optimistic counter updates and LLM status check
@@ -53,6 +65,127 @@ export default function DashboardPage() {
   const loadRequestIdRef = useRef(0);
   // Lightweight in-memory cache for job snippets to avoid N+1 refetches
   const jobSnippetCacheRef = useRef<Record<string, string>>({});
+
+  // Load profile photo from localStorage on mount
+  useEffect(() => {
+    const stored = localStorage.getItem('profile_photo');
+    if (stored) setProfilePhoto(stored);
+  }, []);
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const src = ev.target?.result as string;
+      const img = new Image();
+      img.onload = () => {
+        // Render at 3x the display size for sharp output on HiDPI screens
+        // and crisp PDF embedding. Cap at the source size to avoid upscaling.
+        const targetSize = Math.min(330, Math.min(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        const size = Math.min(img.width, img.height);
+        const sx = (img.width - size) / 2;
+        const sy = (img.height - size) / 2;
+        ctx.drawImage(img, sx, sy, size, size, 0, 0, targetSize, targetSize);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        localStorage.setItem('profile_photo', dataUrl);
+        setProfilePhoto(dataUrl);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleRemovePhoto = () => {
+    localStorage.removeItem('profile_photo');
+    setProfilePhoto(null);
+  };
+
+  const handleStatusChange = async (resumeId: string, status: ApplicationStatus) => {
+    // Optimistic update
+    const previous = tailoredResumes;
+    setTailoredResumes((curr) =>
+      curr.map((r) =>
+        r.resume_id === resumeId
+          ? {
+              ...r,
+              application_status: status,
+              applied_at:
+                status === 'applied' && !r.applied_at
+                  ? new Date().toISOString()
+                  : status !== 'applied'
+                    ? null
+                    : (r.applied_at ?? null),
+            }
+          : r
+      )
+    );
+    try {
+      const updated = await updateApplicationStatus(resumeId, status);
+      setTailoredResumes((curr) =>
+        curr.map((r) => (r.resume_id === resumeId ? { ...r, ...updated } : r))
+      );
+    } catch (err) {
+      console.error('Failed to update application status:', err);
+      setTailoredResumes(previous);
+    }
+  };
+
+  const formatAppliedAt = (iso: string | null | undefined): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const dateLocale =
+      locale === 'es' ? 'es-ES' : locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : 'en-US';
+    return d.toLocaleString(dateLocale, {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const handleExportAll = async () => {
+    try {
+      setIsExporting(true);
+      // Collect remarks from localStorage (per resume)
+      const remarksMap: Record<string, string> = {};
+      tailoredResumes.forEach((r) => {
+        const raw = localStorage.getItem(`resume_builder_remarks_${r.resume_id}`);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as { enabled?: boolean; text?: string };
+            if (parsed.enabled && parsed.text?.trim()) {
+              remarksMap[r.resume_id] = parsed.text;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      });
+      const profilePhotoData = localStorage.getItem('profile_photo') ?? undefined;
+      const blob = await exportApplications({
+        remarks: remarksMap,
+        photoUrl: profilePhotoData,
+        locale,
+      });
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+      downloadBlobAsFile(blob, `applications_${ts}.zip`);
+    } catch (err) {
+      console.error('Export failed:', err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   // Check if LLM is configured (API key is set)
   const isLlmConfigured = !statusLoading && systemStatus?.llm_configured;
@@ -286,7 +419,35 @@ export default function DashboardPage() {
     return Math.abs(hash);
   };
 
-  const totalCards = 1 + tailoredResumes.length + 1;
+  // Derived filter values
+  const companyOptions = Array.from(
+    new Set(
+      tailoredResumes
+        .map((r) => (r.targetCompany || '').trim())
+        .filter((c): c is string => Boolean(c))
+    )
+  ).sort();
+
+  const filteredResumes = tailoredResumes.filter((r) => {
+    if (statusFilter !== '__all__' && (r.application_status ?? 'not_applied') !== statusFilter) {
+      return false;
+    }
+    if (companyFilter !== '__all__' && (r.targetCompany || '') !== companyFilter) {
+      return false;
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const haystack = [r.targetJobTitle, r.targetCompany, r.title, r.filename, r.jobSnippet]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+
+  const filtersActive =
+    searchQuery.trim().length > 0 || companyFilter !== '__all__' || statusFilter !== '__all__';
+
+  const totalCards = 1 + filteredResumes.length + 1;
   const fillerCount = Math.max(0, (5 - (totalCards % 5)) % 5);
   const extraFillerCount = 5;
   // Use Tailwind classes for fillers now that we have them in config or use specific hex if needed
@@ -315,6 +476,110 @@ export default function DashboardPage() {
               {t('nav.settings')}
             </Button>
           </Link>
+        </div>
+      )}
+
+      {/* Profile Photo Upload */}
+      <div className="border-2 border-black bg-white p-4 shadow-sw-default flex items-start gap-6">
+        <div className="flex flex-col items-center gap-2 flex-shrink-0">
+          {profilePhoto ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={profilePhoto}
+              alt="Profile"
+              width={110}
+              height={110}
+              className="w-[110px] h-[110px] object-cover border-2 border-black"
+            />
+          ) : (
+            <div className="w-[110px] h-[110px] border-2 border-black bg-secondary flex items-center justify-center">
+              <span className="font-mono text-xs text-steel-grey uppercase text-center px-2">
+                No Photo
+              </span>
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-2">
+          <h2 className="font-mono text-xs font-bold uppercase tracking-wider">Profile Photo</h2>
+          <p className="font-mono text-xs text-steel-grey leading-relaxed">
+            Used in your resume header across all templates.
+            <br />
+            Recommended: square image, min 110×110 px.
+          </p>
+          <div className="flex items-center gap-2 mt-1">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handlePhotoUpload}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => photoInputRef.current?.click()}
+              className="border-black rounded-none font-mono text-xs uppercase"
+            >
+              <Upload className="w-3 h-3" />
+              {profilePhoto ? 'Replace Photo' : 'Upload Photo'}
+            </Button>
+            {profilePhoto && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRemovePhoto}
+                className="border-black rounded-none font-mono text-xs uppercase text-red-600 border-red-600 hover:bg-red-50"
+              >
+                <X className="w-3 h-3" />
+                Remove
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Search + Filters + Export */}
+      {tailoredResumes.length > 0 && (
+        <div className="border-2 border-black bg-white p-3 shadow-sw-default flex flex-col md:flex-row md:items-center gap-3">
+          <input
+            type="search"
+            placeholder="Search role, company, or filename…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="flex-1 min-w-0 border border-black rounded-none px-3 py-2 font-mono text-sm bg-transparent focus:outline-none focus:border-blue-700"
+          />
+          <select
+            value={companyFilter}
+            onChange={(e) => setCompanyFilter(e.target.value)}
+            className="border border-black rounded-none px-3 py-2 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+          >
+            <option value="__all__">All companies</option>
+            {companyOptions.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as ApplicationStatus | '__all__')}
+            className="border border-black rounded-none px-3 py-2 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+          >
+            <option value="__all__">All statuses</option>
+            <option value="not_applied">Not applied</option>
+            <option value="in_progress">In progress</option>
+            <option value="applied">Applied</option>
+          </select>
+          <Button
+            variant="success"
+            size="sm"
+            onClick={handleExportAll}
+            disabled={isExporting}
+            className="rounded-none font-mono text-xs uppercase"
+          >
+            {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+            {isExporting ? 'Exporting…' : 'Export All'}
+          </Button>
         </div>
       )}
 
@@ -452,10 +717,19 @@ export default function DashboardPage() {
         )}
 
         {/* 2. Tailored Resumes */}
-        {tailoredResumes.map((resume) => {
+        {filteredResumes.map((resume) => {
+          const composedTitle =
+            resume.targetJobTitle && resume.targetCompany
+              ? `${resume.targetJobTitle} @ ${resume.targetCompany}`
+              : resume.targetJobTitle || resume.targetCompany || null;
           const title =
-            resume.title || resume.jobSnippet || resume.filename || t('dashboard.tailoredResume');
+            composedTitle ||
+            resume.title ||
+            resume.jobSnippet ||
+            resume.filename ||
+            t('dashboard.tailoredResume');
           const color = cardPalette[hashTitle(title) % cardPalette.length];
+          const status: ApplicationStatus = resume.application_status ?? 'not_applied';
           return (
             <Card
               key={resume.resume_id}
@@ -464,7 +738,7 @@ export default function DashboardPage() {
               onClick={() => router.push(`/resumes/${resume.resume_id}`)}
             >
               <div className="flex-1 flex flex-col">
-                <div className="flex justify-between items-start mb-6">
+                <div className="flex justify-between items-start mb-4">
                   <div
                     className="w-12 h-12 border-2 border-black flex items-center justify-center"
                     style={{ backgroundColor: color.bg, color: color.fg }}
@@ -476,11 +750,35 @@ export default function DashboardPage() {
                   </span>
                 </div>
                 <CardTitle className="text-lg">
-                  <span className="block font-serif text-base font-bold leading-tight mb-1 w-full line-clamp-2">
+                  <span className="block font-serif text-base font-bold leading-tight mb-1 w-full line-clamp-3">
                     {title}
                   </span>
                 </CardTitle>
-                <CardDescription className="mt-auto pt-4 uppercase">
+                <div className="mt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
+                  <select
+                    value={status}
+                    onChange={(e) =>
+                      handleStatusChange(resume.resume_id, e.target.value as ApplicationStatus)
+                    }
+                    className={`w-full border-2 rounded-none px-2 py-1 font-mono text-xs uppercase bg-white focus:outline-none ${
+                      status === 'applied'
+                        ? 'border-green-700 text-green-700'
+                        : status === 'in_progress'
+                          ? 'border-blue-700 text-blue-700'
+                          : 'border-steel-grey text-steel-grey'
+                    }`}
+                  >
+                    <option value="not_applied">Not applied</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="applied">Applied</option>
+                  </select>
+                  {status === 'applied' && resume.applied_at && (
+                    <p className="font-mono text-[10px] italic text-green-700">
+                      Applied on {formatAppliedAt(resume.applied_at)}
+                    </p>
+                  )}
+                </div>
+                <CardDescription className="mt-auto pt-3 uppercase">
                   {t('dashboard.edited', {
                     date: formatDate(resume.updated_at || resume.created_at),
                   })}{' '}
@@ -489,6 +787,17 @@ export default function DashboardPage() {
             </Card>
           );
         })}
+
+        {/* Empty state when filters yield no results */}
+        {filtersActive && filteredResumes.length === 0 && tailoredResumes.length > 0 && (
+          <Card variant="ghost" className="aspect-square h-full md:col-span-2 bg-canvas">
+            <div className="flex-1 flex flex-col items-center justify-center text-center">
+              <p className="font-mono text-sm uppercase text-steel-grey">
+                No resumes match the current filters.
+              </p>
+            </div>
+          </Card>
+        )}
 
         {/* 3. Create Tailored Resume */}
         <Card className="aspect-square h-full" variant="default">

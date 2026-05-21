@@ -12,6 +12,8 @@ import { CoverLetterPreview } from './cover-letter-preview';
 import { OutreachPreview } from './outreach-preview';
 import { GeneratePrompt } from './generate-prompt';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
 import { RetroTabs } from '@/components/ui/retro-tabs';
 import { ConfirmDialog, type ConfirmDialogProps } from '@/components/ui/confirm-dialog';
 import {
@@ -24,6 +26,8 @@ import {
   Check,
   Sparkles,
   Loader2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useResumePreview } from '@/components/common/resume_previewer_context';
 import { PaginatedPreview } from '@/components/preview';
@@ -39,8 +43,10 @@ import {
   generateCoverLetter,
   generateOutreachMessage,
   fetchJobDescription,
+  exportApplications,
 } from '@/lib/api/resume';
 import { JDComparisonView } from './jd-comparison-view';
+import { ChecklistPanel } from './checklist-panel';
 import { RegenerateWizard } from './regenerate-wizard';
 import { useRegenerateWizard } from '@/hooks/use-regenerate-wizard';
 import { useTranslations } from '@/lib/i18n';
@@ -50,7 +56,7 @@ import { useLanguage } from '@/lib/context/language-context';
 import { buildResumeFilename, downloadBlobAsFile, openUrlInNewTab } from '@/lib/utils/download';
 import type { RegenerateItemInput } from '@/lib/api/enrichment';
 
-type TabId = 'resume' | 'cover-letter' | 'outreach' | 'jd-match';
+type TabId = 'checklist' | 'resume' | 'cover-letter' | 'outreach' | 'jd-match' | 'remarks';
 
 const STORAGE_KEY = 'resume_builder_draft';
 const SETTINGS_STORAGE_KEY = 'resume_builder_settings';
@@ -60,7 +66,6 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 const buildInitialData = (t: Translate): ResumeData => ({
   personalInfo: {
     name: t('builder.personalInfoForm.placeholders.name'),
-    title: t('builder.personalInfoForm.placeholders.title'),
     email: t('builder.personalInfoForm.placeholders.email'),
     phone: t('builder.personalInfoForm.placeholders.phone'),
     location: t('builder.personalInfoForm.placeholders.location'),
@@ -135,7 +140,17 @@ const ResumeBuilderContent = () => {
   }, [initialData, resumeId, hasUnsavedChanges, improvedPreview]);
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<TabId>('resume');
+  const [activeTab, setActiveTab] = useState<TabId>('checklist');
+
+  // Remarks (client-side only)
+  const [remarks, setRemarks] = useState('');
+  const [remarksEnabled, setRemarksEnabled] = useState(false);
+
+  // Collapsible header
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
+
+  // Auto-export-on-save state
+  const [isExporting, setIsExporting] = useState(false);
 
   // Cover letter & outreach state
   const [coverLetter, setCoverLetter] = useState('');
@@ -237,10 +252,19 @@ const ResumeBuilderContent = () => {
     return null;
   }, [resumeData.additional?.technicalSkills, t]);
 
-  const localizedResumeDataForPreview = useMemo(
-    () => withLocalizedDefaultSections(resumeData, t),
-    [resumeData, t]
-  );
+  const profilePhotoForPreview = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem('profile_photo');
+  }, []);
+
+  const localizedResumeDataForPreview = useMemo(() => {
+    const base = withLocalizedDefaultSections(resumeData, t);
+    if (!profilePhotoForPreview) return base;
+    return {
+      ...base,
+      personalInfo: { ...base.personalInfo, photoUrl: profilePhotoForPreview },
+    };
+  }, [resumeData, t, profilePhotoForPreview]);
 
   // Load template settings from localStorage on mount
   useEffect(() => {
@@ -265,6 +289,43 @@ const ResumeBuilderContent = () => {
   useEffect(() => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(templateSettings));
   }, [templateSettings]);
+
+  // Load remarks from localStorage (per resume)
+  useEffect(() => {
+    if (!resumeId) return;
+    const stored = localStorage.getItem(`resume_builder_remarks_${resumeId}`);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored) as { enabled?: boolean; text?: string };
+        setRemarksEnabled(Boolean(parsed.enabled));
+        setRemarks(parsed.text ?? '');
+      } catch {
+        // ignore corrupt entry
+      }
+    }
+  }, [resumeId]);
+
+  // Persist remarks
+  useEffect(() => {
+    if (!resumeId) return;
+    localStorage.setItem(
+      `resume_builder_remarks_${resumeId}`,
+      JSON.stringify({ enabled: remarksEnabled, text: remarks })
+    );
+  }, [resumeId, remarks, remarksEnabled]);
+
+  // Load + persist header collapsed state
+  useEffect(() => {
+    const stored = localStorage.getItem('resume_builder_header_collapsed');
+    if (stored === 'true') setHeaderCollapsed(true);
+  }, []);
+  useEffect(() => {
+    localStorage.setItem('resume_builder_header_collapsed', String(headerCollapsed));
+  }, [headerCollapsed]);
+
+  // Compute remarks accent: red when there's actual content; green otherwise
+  const remarksAccent: 'red' | 'green' =
+    remarksEnabled && remarks.trim().length > 0 ? 'red' : 'green';
 
   // Warn user before leaving with unsaved changes
   useEffect(() => {
@@ -401,6 +462,47 @@ const ResumeBuilderContent = () => {
     setTemplateSettings(newSettings);
   }, []);
 
+  const triggerExport = useCallback(async () => {
+    if (isExporting) return;
+    try {
+      setIsExporting(true);
+      // Build remarks map from localStorage across all known resumes
+      const remarksMap: Record<string, string> = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('resume_builder_remarks_')) continue;
+        const rid = key.replace('resume_builder_remarks_', '');
+        try {
+          const parsed = JSON.parse(localStorage.getItem(key) || '{}') as {
+            enabled?: boolean;
+            text?: string;
+          };
+          if (parsed.enabled && parsed.text?.trim()) {
+            remarksMap[rid] = parsed.text;
+          }
+        } catch {
+          // ignore corrupt entries
+        }
+      }
+      const profilePhoto =
+        typeof window !== 'undefined'
+          ? (localStorage.getItem('profile_photo') ?? undefined)
+          : undefined;
+      const blob = await exportApplications({
+        remarks: remarksMap,
+        photoUrl: profilePhoto,
+        locale: uiLanguage,
+      });
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+      downloadBlobAsFile(blob, `applications_${ts}.zip`);
+    } catch (err) {
+      // Non-blocking: the save already succeeded
+      console.warn('Auto-export failed:', err);
+    } finally {
+      setIsExporting(false);
+    }
+  }, [isExporting, uiLanguage]);
+
   const handleSave = async () => {
     if (!resumeId) {
       showNotification(t('builder.alerts.saveNotAvailable'), 'warning');
@@ -414,6 +516,8 @@ const ResumeBuilderContent = () => {
       setLastSavedData(nextData);
       setHasUnsavedChanges(false);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nextData));
+      // Fire-and-forget export. Don't block save success on this.
+      void triggerExport();
     } catch (error) {
       console.error('Failed to save resume:', error);
       showNotification(t('builder.alerts.saveFailed'), 'danger');
@@ -441,10 +545,25 @@ const ResumeBuilderContent = () => {
     }
     try {
       setIsDownloading(true);
-      const blob = await downloadResumePdf(resumeId, templateSettings, uiLanguage);
-      const company = getCompanyFromTitle(resumeTitle);
+      const profilePhoto =
+        typeof window !== 'undefined' ? localStorage.getItem('profile_photo') : null;
+      const blob = await downloadResumePdf(
+        resumeId,
+        templateSettings,
+        uiLanguage,
+        profilePhoto ?? undefined
+      );
       const userName = resumeData.personalInfo?.name?.trim() || null;
-      const filename = buildResumeFilename(userName, company, resumeId, 'resume');
+      const targetCompany =
+        resumeData.personalInfo?.targetCompany?.trim() || getCompanyFromTitle(resumeTitle);
+      const targetJobTitle = resumeData.personalInfo?.targetJobTitle?.trim() || null;
+      const filename = buildResumeFilename(
+        userName,
+        targetCompany,
+        resumeId,
+        'resume',
+        targetJobTitle
+      );
       downloadBlobAsFile(blob, filename);
       showNotification(t('builder.alerts.downloadSuccess'), 'success');
     } catch (error) {
@@ -494,9 +613,17 @@ const ResumeBuilderContent = () => {
     try {
       setIsDownloading(true);
       const blob = await downloadCoverLetterPdf(resumeId, templateSettings.pageSize, uiLanguage);
-      const company = getCompanyFromTitle(resumeTitle);
       const userName = resumeData.personalInfo?.name?.trim() || null;
-      const filename = buildResumeFilename(userName, company, resumeId, 'cover-letter');
+      const targetCompany =
+        resumeData.personalInfo?.targetCompany?.trim() || getCompanyFromTitle(resumeTitle);
+      const targetJobTitle = resumeData.personalInfo?.targetJobTitle?.trim() || null;
+      const filename = buildResumeFilename(
+        userName,
+        targetCompany,
+        resumeId,
+        'cover-letter',
+        targetJobTitle
+      );
       downloadBlobAsFile(blob, filename);
     } catch (error) {
       console.error('Failed to download cover letter:', error);
@@ -607,36 +734,123 @@ const ResumeBuilderContent = () => {
       {/* Main Container */}
       <div className="w-full h-full max-w-[90%] md:max-w-[95%] xl:max-w-[1800px] border border-black bg-background shadow-sw-lg flex flex-col">
         {/* Header Section */}
-        <div className="border-b border-black p-6 md:p-8 bg-background no-print">
+        <div
+          className={`border-b border-black bg-background no-print ${
+            headerCollapsed ? 'py-2 px-6 md:px-8' : 'p-6 md:p-8'
+          }`}
+        >
           {/* Top Row: Back button and Actions */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-            <div>
-              <Button
-                variant="link"
-                onClick={() => router.push('/dashboard')}
-                className="mb-2 -ml-1"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                {t('nav.backToDashboard')}
-              </Button>
-              <h1 className="font-serif text-3xl md:text-5xl text-black tracking-tight leading-[0.95] uppercase">
-                {t('nav.builder')}
-              </h1>
-              <div className="mt-3 flex items-center gap-3">
-                <p className="text-sm font-mono text-blue-700 uppercase tracking-wide font-bold">
-                  {'// '}
-                  {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
-                </p>
-                {hasUnsavedChanges && (
-                  <span className="flex items-center gap-1 text-xs font-mono text-amber-600 bg-amber-50 px-2 py-1 border border-amber-200">
-                    <AlertTriangle className="w-3 h-3" />
-                    {t('builder.unsavedDraft')}
+          <div
+            className={`flex flex-col md:flex-row justify-between items-start md:items-center ${
+              headerCollapsed ? '' : 'mb-6'
+            }`}
+          >
+            <div className="flex-1 min-w-0">
+              {headerCollapsed ? (
+                <div className="flex items-center gap-3 flex-wrap">
+                  <Button
+                    variant="link"
+                    onClick={() => router.push('/dashboard')}
+                    className="-ml-1 h-6 py-0"
+                  >
+                    <ArrowLeft className="w-3 h-3" />
+                    {t('nav.backToDashboard')}
+                  </Button>
+                  <span className="font-serif text-sm font-bold uppercase tracking-wider text-black">
+                    Builder
                   </span>
-                )}
-              </div>
+                  {(resumeData.personalInfo?.targetJobTitle ||
+                    resumeData.personalInfo?.targetCompany) && (
+                    <span className="text-xs font-mono text-steel-grey uppercase tracking-wider truncate">
+                      <span className="text-black font-bold">
+                        {resumeData.personalInfo?.targetJobTitle || '—'}
+                      </span>
+                      {resumeData.personalInfo?.targetCompany && (
+                        <>
+                          {' @ '}
+                          <span className="text-black font-bold">
+                            {resumeData.personalInfo.targetCompany}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  )}
+                  {hasUnsavedChanges && (
+                    <span className="flex items-center gap-1 text-xs font-mono text-amber-600">
+                      <AlertTriangle className="w-3 h-3" />
+                      {t('builder.unsavedDraft')}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <Button
+                    variant="link"
+                    onClick={() => router.push('/dashboard')}
+                    className="mb-2 -ml-1"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    {t('nav.backToDashboard')}
+                  </Button>
+                  <div className="flex items-center gap-3">
+                    <h1 className="font-serif text-3xl md:text-5xl text-black tracking-tight leading-[0.95] uppercase">
+                      {t('nav.builder')}
+                    </h1>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setHeaderCollapsed(true)}
+                      aria-label="Collapse header"
+                      className="h-7 w-7 rounded-none border border-black"
+                    >
+                      <ChevronUp className="w-4 h-4" />
+                    </Button>
+                  </div>
+                  {(resumeData.personalInfo?.targetJobTitle ||
+                    resumeData.personalInfo?.targetCompany) && (
+                    <p className="mt-2 text-xs font-mono text-steel-grey uppercase tracking-wider">
+                      Editing for:{' '}
+                      <span className="text-black font-bold">
+                        {resumeData.personalInfo?.targetJobTitle || '—'}
+                      </span>
+                      {resumeData.personalInfo?.targetCompany && (
+                        <>
+                          {' @ '}
+                          <span className="text-black font-bold">
+                            {resumeData.personalInfo.targetCompany}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  )}
+                  <div className="mt-3 flex items-center gap-3">
+                    <p className="text-sm font-mono text-blue-700 uppercase tracking-wide font-bold">
+                      {'// '}
+                      {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
+                    </p>
+                    {hasUnsavedChanges && (
+                      <span className="flex items-center gap-1 text-xs font-mono text-amber-600 bg-amber-50 px-2 py-1 border border-amber-200">
+                        <AlertTriangle className="w-3 h-3" />
+                        {t('builder.unsavedDraft')}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="flex gap-3 mt-4 md:mt-0">
+            <div className={`flex gap-3 items-center ${headerCollapsed ? 'mt-0' : 'mt-4 md:mt-0'}`}>
+              {headerCollapsed && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setHeaderCollapsed(false)}
+                  aria-label="Expand header"
+                  className="h-7 w-7 rounded-none border border-black"
+                >
+                  <ChevronDown className="w-4 h-4" />
+                </Button>
+              )}
               {/* Resume tab actions */}
               {activeTab === 'resume' && (
                 <>
@@ -662,6 +876,12 @@ const ResumeBuilderContent = () => {
                     <Save className="w-4 h-4" />
                     {isSaving ? t('common.saving') : t('common.save')}
                   </Button>
+                  {isExporting && (
+                    <span className="flex items-center gap-1 text-xs font-mono text-steel-grey uppercase">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Exporting…
+                    </span>
+                  )}
                   <Button
                     variant="success"
                     size="sm"
@@ -743,12 +963,22 @@ const ResumeBuilderContent = () => {
           <div className="bg-background p-6 md:p-8 overflow-y-auto no-print">
             <div className="max-w-3xl mx-auto space-y-6">
               <div className="flex items-center gap-2 border-b-2 border-black pb-2">
-                <div className="w-3 h-3 bg-blue-700"></div>
+                <div
+                  className={`w-3 h-3 ${
+                    activeTab === 'remarks'
+                      ? remarksAccent === 'red'
+                        ? 'bg-red-600'
+                        : 'bg-green-700'
+                      : 'bg-blue-700'
+                  }`}
+                />
                 <h2 className="font-mono text-lg font-bold uppercase tracking-wider">
+                  {activeTab === 'checklist' && 'Checklist Guidance'}
                   {activeTab === 'resume' && t('builder.leftPanel.editorPanel')}
                   {activeTab === 'cover-letter' && t('builder.leftPanel.coverLetterEditor')}
                   {activeTab === 'outreach' && t('builder.leftPanel.outreachEditor')}
                   {activeTab === 'jd-match' && t('builder.leftPanel.jdMatchAnalysis')}
+                  {activeTab === 'remarks' && 'Remarks Editor'}
                 </h2>
               </div>
 
@@ -844,6 +1074,72 @@ const ResumeBuilderContent = () => {
                   </div>
                 </div>
               )}
+
+              {/* Checklist info panel */}
+              {activeTab === 'checklist' && (
+                <div className="border-2 border-black bg-white p-4">
+                  <h3 className="font-mono text-sm font-bold uppercase mb-2">How to use</h3>
+                  <p className="text-sm text-ink-soft leading-relaxed">
+                    Work through the checklist in the preview panel step by step. Each step focuses
+                    on a single aspect of tailoring your resume. Use the Previous and Next buttons
+                    to move between steps, and mark each step complete once you&apos;ve addressed
+                    its points.
+                  </p>
+                </div>
+              )}
+
+              {/* Remarks editor */}
+              {activeTab === 'remarks' && (
+                <div className="space-y-4">
+                  <div
+                    className={`border-2 bg-white p-4 ${
+                      remarksAccent === 'red' ? 'border-red-600' : 'border-green-700'
+                    }`}
+                  >
+                    <label className="flex items-center gap-3 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={remarksEnabled}
+                        onChange={(e) => setRemarksEnabled(e.target.checked)}
+                        className={`w-4 h-4 border-2 border-black rounded-none cursor-pointer ${
+                          remarksAccent === 'red' ? 'accent-red-600' : 'accent-green-700'
+                        }`}
+                      />
+                      <span className="font-mono text-sm font-bold uppercase tracking-wider">
+                        Enable Remarks
+                      </span>
+                    </label>
+                    <p className="font-mono text-xs text-steel-grey mt-2">
+                      Private notes saved locally on this device for this resume. Not exported to
+                      the PDF.
+                    </p>
+                  </div>
+                  <div>
+                    <Label
+                      htmlFor="remarks-textarea"
+                      className="font-mono text-xs uppercase tracking-wider text-steel-grey mb-2 block"
+                    >
+                      Your Remarks
+                    </Label>
+                    <Textarea
+                      id="remarks-textarea"
+                      value={remarks}
+                      onChange={(e) => setRemarks(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.stopPropagation();
+                      }}
+                      disabled={!remarksEnabled}
+                      placeholder="Add notes about this application — referral contacts, follow-up dates, salary expectations, recruiter conversations..."
+                      rows={12}
+                      className={`rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 bg-transparent resize-y disabled:opacity-50 ${
+                        remarksAccent === 'red'
+                          ? 'border-red-600 focus-visible:border-red-700'
+                          : 'border-green-700 focus-visible:border-green-800'
+                      }`}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -853,6 +1149,7 @@ const ResumeBuilderContent = () => {
             <div className="px-6 pt-3 shrink-0 bg-secondary">
               <RetroTabs
                 tabs={[
+                  { id: 'checklist', label: 'Checklist' },
                   { id: 'resume', label: t('builder.previewTabs.resume') },
                   {
                     id: 'cover-letter',
@@ -869,6 +1166,7 @@ const ResumeBuilderContent = () => {
                     label: t('builder.previewTabs.jdMatch'),
                     disabled: !jobDescription,
                   },
+                  { id: 'remarks', label: 'Remarks', accent: remarksAccent },
                 ]}
                 activeTab={activeTab}
                 onTabChange={(id) => setActiveTab(id as TabId)}
@@ -877,6 +1175,13 @@ const ResumeBuilderContent = () => {
 
             {/* Preview Content */}
             <div className="flex-1 overflow-y-auto">
+              {/* Checklist */}
+              {activeTab === 'checklist' && (
+                <div className="p-6">
+                  <ChecklistPanel />
+                </div>
+              )}
+
               {/* Resume Preview */}
               {activeTab === 'resume' && (
                 <PaginatedPreview
@@ -922,6 +1227,30 @@ const ResumeBuilderContent = () => {
               {/* JD Match Comparison */}
               {activeTab === 'jd-match' && jobDescription && (
                 <JDComparisonView jobDescription={jobDescription} resumeData={resumeData} />
+              )}
+
+              {/* Remarks Preview */}
+              {activeTab === 'remarks' && (
+                <div className="p-6">
+                  {remarksEnabled && remarks.trim() ? (
+                    <div className="border-2 border-red-600 bg-white p-4 shadow-sw-default">
+                      <h3 className="font-mono text-sm font-bold uppercase tracking-wider text-red-600 mb-2">
+                        Remarks
+                      </h3>
+                      <p className="text-sm text-ink-soft whitespace-pre-wrap leading-relaxed">
+                        {remarks}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="border-2 border-dashed border-green-400 bg-green-50 p-6 text-center">
+                      <p className="font-mono text-xs uppercase tracking-wider text-green-700">
+                        {remarksEnabled
+                          ? 'Remarks enabled — start typing in the editor on the left.'
+                          : 'Remarks are disabled. Toggle the switch in the editor to enable.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

@@ -129,23 +129,61 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
   return (
     <>
       {/* Header */}
-      <div className={baseStyles['resume-header']}>
-        <h1 className={`${baseStyles['resume-name']} ${styles.nameAccent}`}>
-          {personalInfo?.name || nameFallback}
-        </h1>
-        {personalInfo?.title && (
-          <div className={`${baseStyles['resume-title']} mt-1`}>{personalInfo.title}</div>
-        )}
-        {personalInfo && (
-          <div className={`${baseStyles['resume-meta']} flex flex-wrap gap-x-3 gap-y-1 mt-2`}>
-            {renderContactDetail('Email', personalInfo.email, 'mailto:')}
-            {renderContactDetail('Phone', personalInfo.phone, 'tel:')}
-            {renderContactDetail('Location', personalInfo.location)}
-            {renderContactDetail('Website', personalInfo.website)}
-            {renderContactDetail('LinkedIn', personalInfo.linkedin)}
-            {renderContactDetail('GitHub', personalInfo.github)}
+      <div
+        className={baseStyles['resume-header']}
+        style={{ display: 'flex', alignItems: 'center', gap: '32px' }}
+      >
+        {/* Profile Photo */}
+        {personalInfo?.photoUrl && (
+          <div
+            style={{
+              flexShrink: 0,
+              padding: '2px',
+              background: '#FFFFFF',
+              border: '1px solid var(--resume-border-primary)',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+              borderRadius: '2px',
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={personalInfo.photoUrl}
+              alt="Profile"
+              width={110}
+              height={110}
+              style={{
+                display: 'block',
+                width: '110px',
+                height: '110px',
+                objectFit: 'cover',
+                objectPosition: 'center top',
+                borderRadius: '1px',
+              }}
+            />
           </div>
         )}
+
+        {/* Text block */}
+        <div style={{ flex: 1 }}>
+          <h1 className={`${baseStyles['resume-name']} ${styles.nameAccent}`}>
+            {personalInfo?.name || nameFallback}
+          </h1>
+          {personalInfo?.targetJobTitle && (
+            <div className={`${baseStyles['resume-title']} mt-1`}>
+              {personalInfo.targetJobTitle}
+            </div>
+          )}
+          {personalInfo && (
+            <div className={`${baseStyles['resume-meta']} flex flex-wrap gap-x-3 gap-y-1 mt-2`}>
+              {renderContactDetail('Email', personalInfo.email, 'mailto:')}
+              {renderContactDetail('Phone', personalInfo.phone, 'tel:')}
+              {renderContactDetail('Location', personalInfo.location)}
+              {renderContactDetail('Website', personalInfo.website)}
+              {renderContactDetail('LinkedIn', personalInfo.linkedin)}
+              {renderContactDetail('GitHub', personalInfo.github)}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Two-Column Grid */}
@@ -153,14 +191,32 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
         {/* Main Column - Left */}
         <div className={styles.mainColumn}>
           {/* Summary Section */}
-          {isSectionVisible('summary') && summary && (
-            <div className={baseStyles['resume-section']}>
-              <h3 className={styles.sectionTitleAccent}>
-                {getSectionDisplayName('summary', headingFallbacks.summary)}
-              </h3>
-              <p className={`text-justify ${baseStyles['resume-text']}`}>{summary}</p>
-            </div>
-          )}
+          {isSectionVisible('summary') &&
+            (() => {
+              const hasMotivation =
+                personalInfo?.targetJobTitle &&
+                personalInfo?.targetCompany &&
+                personalInfo?.motivation;
+              if (!summary && !hasMotivation) return null;
+              return (
+                <div className={baseStyles['resume-section']}>
+                  <h3 className={styles.sectionTitleAccent}>
+                    {getSectionDisplayName('summary', headingFallbacks.summary)}
+                  </h3>
+                  {summary && (
+                    <p className={`text-justify ${baseStyles['resume-text']}`}>{summary}</p>
+                  )}
+                  {hasMotivation && (
+                    <p
+                      className={`text-justify ${baseStyles['resume-text']} ${summary ? 'mt-1' : ''}`}
+                    >
+                      Seeking a {personalInfo.targetJobTitle} role at {personalInfo.targetCompany}{' '}
+                      to {personalInfo.motivation}.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Experience Section */}
           {isSectionVisible('workExperience') && workExperience && workExperience.length > 0 && (

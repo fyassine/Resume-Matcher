@@ -36,11 +36,13 @@ from app.schemas import (
     ResumeSummary,
     ResumeUploadResponse,
     RawResume,
+    UpdateApplicationStatusRequest,
     UpdateCoverLetterRequest,
     UpdateOutreachMessageRequest,
     UpdateTitleRequest,
     normalize_resume_data,
 )
+from datetime import datetime, timezone
 from app.services.parser import parse_document, parse_resume_to_json, restore_dates_from_markdown
 from app.services.improver import (
     MONTH_PATTERN,
@@ -653,19 +655,25 @@ async def list_resumes(include_master: bool = Query(False)) -> ResumeListRespons
 
     resumes.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
 
-    summaries = [
-        ResumeSummary(
-            resume_id=resume["resume_id"],
-            filename=resume.get("filename"),
-            is_master=resume.get("is_master", False),
-            parent_id=resume.get("parent_id"),
-            processing_status=resume.get("processing_status", "pending"),
-            created_at=resume.get("created_at", ""),
-            updated_at=resume.get("updated_at", ""),
-            title=resume.get("title"),
+    summaries = []
+    for resume in resumes:
+        personal_info = (resume.get("processed_data") or {}).get("personalInfo") or {}
+        summaries.append(
+            ResumeSummary(
+                resume_id=resume["resume_id"],
+                filename=resume.get("filename"),
+                is_master=resume.get("is_master", False),
+                parent_id=resume.get("parent_id"),
+                processing_status=resume.get("processing_status", "pending"),
+                created_at=resume.get("created_at", ""),
+                updated_at=resume.get("updated_at", ""),
+                title=resume.get("title"),
+                targetJobTitle=personal_info.get("targetJobTitle"),
+                targetCompany=personal_info.get("targetCompany"),
+                application_status=resume.get("application_status", "not_applied"),
+                applied_at=resume.get("applied_at"),
+            )
         )
-        for resume in resumes
-    ]
 
     return ResumeListResponse(request_id=str(uuid4()), data=summaries)
 
@@ -1406,6 +1414,7 @@ async def download_resume_pdf(
     showContactIcons: bool = Query(False),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
     lang: str | None = Query(None, pattern="^[a-z]{2}(-[A-Z]{2})?$"),
+    photoUrl: str | None = Query(None),
 ) -> Response:
     """Generate a PDF for a resume using headless Chromium.
 
@@ -1449,6 +1458,9 @@ async def download_resume_pdf(
     )
     if lang:
         params = f"{params}&lang={lang}"
+    if photoUrl:
+        from urllib.parse import quote
+        params = f"{params}&photoUrl={quote(photoUrl, safe='')}"
     url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
 
     # Use the exact margins provided; compact mode only affects spacing.
@@ -1566,6 +1578,48 @@ async def update_title(resume_id: str, request: UpdateTitleRequest) -> dict:
     title = request.title.strip()[:80]
     db.update_resume(resume_id, {"title": title})
     return {"message": "Title updated successfully"}
+
+
+@router.patch("/{resume_id}/application-status", response_model=ResumeSummary)
+async def update_application_status(
+    resume_id: str, request: UpdateApplicationStatusRequest
+) -> ResumeSummary:
+    """Update the application status for a resume.
+
+    When transitioning to 'applied', stamps applied_at with the current UTC time.
+    When transitioning away from 'applied', clears applied_at.
+    """
+    resume = db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    new_status = request.status
+    current_applied_at = resume.get("applied_at")
+    updates: dict[str, Any] = {"application_status": new_status}
+
+    if new_status == "applied" and not current_applied_at:
+        updates["applied_at"] = datetime.now(timezone.utc).isoformat()
+    elif new_status != "applied":
+        updates["applied_at"] = None
+
+    db.update_resume(resume_id, updates)
+
+    updated = db.get_resume(resume_id) or resume
+    personal_info = (updated.get("processed_data") or {}).get("personalInfo") or {}
+    return ResumeSummary(
+        resume_id=updated["resume_id"],
+        filename=updated.get("filename"),
+        is_master=updated.get("is_master", False),
+        parent_id=updated.get("parent_id"),
+        processing_status=updated.get("processing_status", "pending"),
+        created_at=updated.get("created_at", ""),
+        updated_at=updated.get("updated_at", ""),
+        title=updated.get("title"),
+        targetJobTitle=personal_info.get("targetJobTitle"),
+        targetCompany=personal_info.get("targetCompany"),
+        application_status=updated.get("application_status", "not_applied"),
+        applied_at=updated.get("applied_at"),
+    )
 
 
 @router.post(

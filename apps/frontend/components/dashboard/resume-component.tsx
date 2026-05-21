@@ -15,13 +15,17 @@ import baseStyles from '@/components/resume/styles/_base.module.css';
 
 export interface PersonalInfo {
   name?: string;
-  title?: string;
   email?: string;
   phone?: string;
   location?: string;
   website?: string;
   linkedin?: string;
   github?: string;
+  targetJobTitle?: string;
+  targetCompany?: string;
+  motivation?: string;
+  applicationFormLink?: string;
+  photoUrl?: string;
 }
 
 export interface Experience {

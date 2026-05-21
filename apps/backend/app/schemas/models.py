@@ -122,13 +122,16 @@ class PersonalInfo(BaseModel):
     """Personal information section."""
 
     name: str = ""
-    title: str = ""
     email: str = ""
     phone: str = ""
     location: str = ""
     website: str | None = None
     linkedin: str | None = None
     github: str | None = None
+    targetJobTitle: str | None = None
+    targetCompany: str | None = None
+    motivation: str | None = None
+    applicationFormLink: str | None = None
 
 
 class Experience(BaseModel):
@@ -410,6 +413,10 @@ class ResumeSummary(BaseModel):
     created_at: str
     updated_at: str
     title: str | None = None
+    targetJobTitle: str | None = None
+    targetCompany: str | None = None
+    application_status: Literal["not_applied", "in_progress", "applied"] = "not_applied"
+    applied_at: str | None = None
 
 
 class ResumeListResponse(BaseModel):
@@ -707,6 +714,12 @@ class UpdateTitleRequest(BaseModel):
     """Request to update resume title."""
 
     title: str
+
+
+class UpdateApplicationStatusRequest(BaseModel):
+    """Request to update the application status for a resume."""
+
+    status: Literal["not_applied", "in_progress", "applied"]
 
 
 class ResetDatabaseRequest(BaseModel):

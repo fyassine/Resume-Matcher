@@ -120,63 +120,102 @@ export const ResumeTwoColumn: React.FC<ResumeTwoColumnProps> = ({
 
   return (
     <>
-      {/* Header Section - Centered Layout */}
+      {/* Header Section */}
       {personalInfo && (
         <header
-          className={`text-center ${baseStyles['resume-header']} border-b`}
-          style={{ borderColor: 'var(--resume-border-primary)' }}
+          className={`${baseStyles['resume-header']} border-b`}
+          style={{
+            borderColor: 'var(--resume-border-primary)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '32px',
+          }}
         >
-          {/* Name - Centered */}
-          {personalInfo.name && (
-            <h1 className={`${baseStyles['resume-name']} tracking-tight uppercase mb-1`}>
-              {personalInfo.name}
-            </h1>
-          )}
-
-          {/* Title - Centered, below name */}
-          {personalInfo.title && (
-            <h2
-              className={`${baseStyles['resume-title']} ${baseStyles['resume-meta']} tracking-wide uppercase mb-3`}
+          {/* Profile Photo */}
+          {personalInfo.photoUrl && (
+            <div
+              style={{
+                flexShrink: 0,
+                padding: '2px',
+                background: '#FFFFFF',
+                border: '1px solid var(--resume-border-primary)',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                borderRadius: '2px',
+              }}
             >
-              {personalInfo.title}
-            </h2>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={personalInfo.photoUrl}
+                alt="Profile"
+                width={110}
+                height={110}
+                style={{
+                  display: 'block',
+                  width: '110px',
+                  height: '110px',
+                  objectFit: 'cover',
+                  objectPosition: 'center top',
+                  borderRadius: '1px',
+                }}
+              />
+            </div>
           )}
 
-          {/* Contact - Own line, centered */}
-          <div
-            className={`flex flex-wrap justify-center gap-x-1 gap-y-1 ${baseStyles['resume-meta']}`}
-          >
-            {personalInfo.email && renderContactDetail('Email', personalInfo.email, 'mailto:')}
-            {personalInfo.phone && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('Phone', personalInfo.phone, 'tel:')}
-              </>
+          {/* Text block */}
+          <div style={{ flex: 1, textAlign: personalInfo.photoUrl ? 'left' : 'center' }}>
+            {/* Name */}
+            {personalInfo.name && (
+              <h1 className={`${baseStyles['resume-name']} tracking-tight uppercase mb-1`}>
+                {personalInfo.name}
+              </h1>
             )}
-            {personalInfo.location && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('Location', personalInfo.location)}
-              </>
+
+            {/* Title */}
+            {personalInfo.targetJobTitle && (
+              <h2
+                className={`${baseStyles['resume-title']} ${baseStyles['resume-meta']} tracking-wide uppercase mb-3`}
+              >
+                {personalInfo.targetJobTitle}
+              </h2>
             )}
-            {personalInfo.website && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('Website', personalInfo.website)}
-              </>
-            )}
-            {personalInfo.linkedin && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('LinkedIn', personalInfo.linkedin)}
-              </>
-            )}
-            {personalInfo.github && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('GitHub', personalInfo.github)}
-              </>
-            )}
+
+            {/* Contact */}
+            <div
+              className={`flex flex-wrap gap-x-1 gap-y-1 ${baseStyles['resume-meta']}`}
+              style={{ justifyContent: personalInfo.photoUrl ? 'flex-start' : 'center' }}
+            >
+              {personalInfo.email && renderContactDetail('Email', personalInfo.email, 'mailto:')}
+              {personalInfo.phone && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('Phone', personalInfo.phone, 'tel:')}
+                </>
+              )}
+              {personalInfo.location && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('Location', personalInfo.location)}
+                </>
+              )}
+              {personalInfo.website && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('Website', personalInfo.website)}
+                </>
+              )}
+              {personalInfo.linkedin && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('LinkedIn', personalInfo.linkedin)}
+                </>
+              )}
+              {personalInfo.github && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('GitHub', personalInfo.github)}
+                </>
+              )}
+            </div>
           </div>
         </header>
       )}
@@ -186,14 +225,32 @@ export const ResumeTwoColumn: React.FC<ResumeTwoColumnProps> = ({
         {/* Main Column - Left */}
         <div className={styles.mainColumn}>
           {/* Summary Section */}
-          {isSectionVisible('summary') && summary && (
-            <div className={baseStyles['resume-section']}>
-              <h3 className={baseStyles['resume-section-title']}>
-                {getSectionDisplayName('summary', headingFallbacks.summary)}
-              </h3>
-              <p className={`text-justify ${baseStyles['resume-text-sm']}`}>{summary}</p>
-            </div>
-          )}
+          {isSectionVisible('summary') &&
+            (() => {
+              const hasMotivation =
+                personalInfo?.targetJobTitle &&
+                personalInfo?.targetCompany &&
+                personalInfo?.motivation;
+              if (!summary && !hasMotivation) return null;
+              return (
+                <div className={baseStyles['resume-section']}>
+                  <h3 className={baseStyles['resume-section-title']}>
+                    {getSectionDisplayName('summary', headingFallbacks.summary)}
+                  </h3>
+                  {summary && (
+                    <p className={`text-justify ${baseStyles['resume-text-sm']}`}>{summary}</p>
+                  )}
+                  {hasMotivation && (
+                    <p
+                      className={`text-justify ${baseStyles['resume-text-sm']} ${summary ? 'mt-1' : ''}`}
+                    >
+                      Seeking a {personalInfo.targetJobTitle} role at {personalInfo.targetCompany}{' '}
+                      to {personalInfo.motivation}.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Experience Section */}
           {isSectionVisible('workExperience') && workExperience && workExperience.length > 0 && (

@@ -34,6 +34,7 @@ type PageProps = {
     showContactIcons?: string;
     accentColor?: string;
     lang?: string;
+    photoUrl?: string;
   }>;
 };
 
@@ -154,7 +155,14 @@ function parsePageSize(value: string | undefined): PageSize {
 export default async function PrintResumePage({ params, searchParams }: PageProps) {
   const resolvedParams = await params;
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
-  const resumeData = await fetchResumeData(resolvedParams.id);
+  const rawResumeData = await fetchResumeData(resolvedParams.id);
+  const photoUrl = resolvedSearchParams?.photoUrl;
+  const resumeData: ResumeData = photoUrl
+    ? {
+        ...rawResumeData,
+        personalInfo: { ...rawResumeData.personalInfo, photoUrl },
+      }
+    : rawResumeData;
   const locale = resolveLocale(resolvedSearchParams?.lang);
   const t = (key: string, params?: Record<string, string | number>) =>
     translate(locale, key, params);

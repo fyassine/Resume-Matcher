@@ -96,14 +96,23 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
         // Personal info is the header - handled separately
         return null;
 
-      case 'summary':
-        if (!summary) return null;
+      case 'summary': {
+        const hasMotivation =
+          personalInfo?.targetJobTitle && personalInfo?.targetCompany && personalInfo?.motivation;
+        if (!summary && !hasMotivation) return null;
         return (
           <div key={section.id} className={baseStyles['resume-section']}>
             <h3 className={styles['section-title-accent']}>{section.displayName}</h3>
-            <p className={`text-justify ${baseStyles['resume-text']}`}>{summary}</p>
+            {summary && <p className={`text-justify ${baseStyles['resume-text']}`}>{summary}</p>}
+            {hasMotivation && (
+              <p className={`text-justify ${baseStyles['resume-text']} ${summary ? 'mt-1' : ''}`}>
+                Seeking a {personalInfo.targetJobTitle} role at {personalInfo.targetCompany} to{' '}
+                {personalInfo.motivation}.
+              </p>
+            )}
           </div>
         );
+      }
 
       case 'workExperience':
         if (!workExperience || workExperience.length === 0) return null;
@@ -288,63 +297,111 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
 
   return (
     <div className={styles.container}>
-      {/* Header Section - Centered Layout (always first) */}
+      {/* Header Section (always first) */}
       {personalInfo && (
-        <header className={`text-center ${baseStyles['resume-header']}`}>
-          {/* Name - Centered */}
-          {personalInfo.name && (
-            <h1 className={`${baseStyles['resume-name']} tracking-tight uppercase mb-1`}>
-              {personalInfo.name}
-            </h1>
-          )}
-
-          {/* Decorative accent underline under name */}
-          <div className={styles['name-underline']} aria-hidden="true" />
-
-          {/* Title - Centered, below name */}
-          {personalInfo.title && (
-            <h2
-              className={`${baseStyles['resume-title']} ${baseStyles['resume-meta']} tracking-wide uppercase mt-3 mb-3`}
+        <header
+          className={baseStyles['resume-header']}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '32px',
+          }}
+        >
+          {/* Profile Photo */}
+          {personalInfo.photoUrl && (
+            <div
+              style={{
+                flexShrink: 0,
+                padding: '2px',
+                background: '#FFFFFF',
+                border: '1px solid var(--resume-border-primary)',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                borderRadius: '2px',
+              }}
             >
-              {personalInfo.title}
-            </h2>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={personalInfo.photoUrl}
+                alt="Profile"
+                width={110}
+                height={110}
+                style={{
+                  display: 'block',
+                  width: '110px',
+                  height: '110px',
+                  objectFit: 'cover',
+                  objectPosition: 'center top',
+                  borderRadius: '1px',
+                }}
+              />
+            </div>
           )}
 
-          {/* Contact - Own line, centered */}
-          <div
-            className={`flex flex-wrap justify-center gap-x-1 gap-y-1 ${baseStyles['resume-meta']}`}
-          >
-            {renderContactDetail('Email', personalInfo.email, 'mailto:')}
-            {personalInfo.phone && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('Phone', personalInfo.phone, 'tel:')}
-              </>
+          {/* Text block */}
+          <div style={{ flex: 1, textAlign: personalInfo.photoUrl ? 'left' : 'center' }}>
+            {/* Name */}
+            {personalInfo.name && (
+              <h1 className={`${baseStyles['resume-name']} tracking-tight uppercase mb-1`}>
+                {personalInfo.name}
+              </h1>
             )}
-            {personalInfo.location && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('Location', personalInfo.location)}
-              </>
+
+            {/* Decorative accent underline under name */}
+            <div
+              className={styles['name-underline']}
+              style={{
+                marginLeft: personalInfo.photoUrl ? '0' : 'auto',
+                marginRight: personalInfo.photoUrl ? '0' : 'auto',
+              }}
+              aria-hidden="true"
+            />
+
+            {/* Title */}
+            {personalInfo.targetJobTitle && (
+              <h2
+                className={`${baseStyles['resume-title']} ${baseStyles['resume-meta']} tracking-wide uppercase mt-3 mb-3`}
+              >
+                {personalInfo.targetJobTitle}
+              </h2>
             )}
-            {personalInfo.website && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('Website', personalInfo.website)}
-              </>
-            )}
-            {personalInfo.linkedin && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('LinkedIn', personalInfo.linkedin)}
-              </>
-            )}
-            {personalInfo.github && (
-              <>
-                <span className={baseStyles['text-muted']}>,</span>
-                {renderContactDetail('GitHub', personalInfo.github)}
-              </>
-            )}
+
+            {/* Contact */}
+            <div
+              className={`flex flex-wrap gap-x-1 gap-y-1 ${baseStyles['resume-meta']}`}
+              style={{ justifyContent: personalInfo.photoUrl ? 'flex-start' : 'center' }}
+            >
+              {renderContactDetail('Email', personalInfo.email, 'mailto:')}
+              {personalInfo.phone && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('Phone', personalInfo.phone, 'tel:')}
+                </>
+              )}
+              {personalInfo.location && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('Location', personalInfo.location)}
+                </>
+              )}
+              {personalInfo.website && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('Website', personalInfo.website)}
+                </>
+              )}
+              {personalInfo.linkedin && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('LinkedIn', personalInfo.linkedin)}
+                </>
+              )}
+              {personalInfo.github && (
+                <>
+                  <span className={baseStyles['text-muted']}>,</span>
+                  {renderContactDetail('GitHub', personalInfo.github)}
+                </>
+              )}
+            </div>
           </div>
         </header>
       )}

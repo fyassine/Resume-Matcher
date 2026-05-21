@@ -19,7 +19,7 @@ def get_language_name(code: str) -> str:
 RESUME_SCHEMA_EXAMPLE = """{
   "personalInfo": {
     "name": "John Doe",
-    "title": "Software Engineer",
+    "targetJobTitle": "Software Engineer",
     "email": "john@example.com",
     "phone": "+1-555-0100",
     "location": "San Francisco, CA",
