@@ -26,8 +26,6 @@ import {
   Check,
   Sparkles,
   Loader2,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import { useResumePreview } from '@/components/common/resume_previewer_context';
 import { PaginatedPreview } from '@/components/preview';
@@ -145,9 +143,6 @@ const ResumeBuilderContent = () => {
   // Remarks (client-side only)
   const [remarks, setRemarks] = useState('');
   const [remarksEnabled, setRemarksEnabled] = useState(false);
-
-  // Collapsible header
-  const [headerCollapsed, setHeaderCollapsed] = useState(false);
 
   // Auto-export-on-save state
   const [isExporting, setIsExporting] = useState(false);
@@ -313,15 +308,6 @@ const ResumeBuilderContent = () => {
       JSON.stringify({ enabled: remarksEnabled, text: remarks })
     );
   }, [resumeId, remarks, remarksEnabled]);
-
-  // Load + persist header collapsed state
-  useEffect(() => {
-    const stored = localStorage.getItem('resume_builder_header_collapsed');
-    if (stored === 'true') setHeaderCollapsed(true);
-  }, []);
-  useEffect(() => {
-    localStorage.setItem('resume_builder_header_collapsed', String(headerCollapsed));
-  }, [headerCollapsed]);
 
   // Compute remarks accent: red when there's actual content; green otherwise
   const remarksAccent: 'red' | 'green' =
@@ -734,123 +720,52 @@ const ResumeBuilderContent = () => {
       {/* Main Container */}
       <div className="w-full h-full max-w-[90%] md:max-w-[95%] xl:max-w-[1800px] border border-black bg-background shadow-sw-lg flex flex-col">
         {/* Header Section */}
-        <div
-          className={`border-b border-black bg-background no-print ${
-            headerCollapsed ? 'py-2 px-6 md:px-8' : 'p-6 md:p-8'
-          }`}
-        >
+        <div className="border-b border-black bg-background no-print py-3 px-6 md:px-8">
           {/* Top Row: Back button and Actions */}
-          <div
-            className={`flex flex-col md:flex-row justify-between items-start md:items-center ${
-              headerCollapsed ? '' : 'mb-6'
-            }`}
-          >
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
             <div className="flex-1 min-w-0">
-              {headerCollapsed ? (
-                <div className="flex items-center gap-3 flex-wrap">
-                  <Button
-                    variant="link"
-                    onClick={() => router.push('/dashboard')}
-                    className="-ml-1 h-6 py-0"
-                  >
-                    <ArrowLeft className="w-3 h-3" />
-                    {t('nav.backToDashboard')}
-                  </Button>
-                  <span className="font-serif text-sm font-bold uppercase tracking-wider text-black">
-                    Builder
-                  </span>
-                  {(resumeData.personalInfo?.targetJobTitle ||
-                    resumeData.personalInfo?.targetCompany) && (
-                    <span className="text-xs font-mono text-steel-grey uppercase tracking-wider truncate">
-                      <span className="text-black font-bold">
-                        {resumeData.personalInfo?.targetJobTitle || '—'}
-                      </span>
-                      {resumeData.personalInfo?.targetCompany && (
-                        <>
-                          {' @ '}
-                          <span className="text-black font-bold">
-                            {resumeData.personalInfo.targetCompany}
-                          </span>
-                        </>
-                      )}
+              <div className="flex items-center gap-4 flex-wrap">
+                <Button
+                  variant="link"
+                  onClick={() => router.push('/dashboard')}
+                  className="-ml-1 h-7 py-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  {t('nav.backToDashboard')}
+                </Button>
+                <h1 className="font-serif text-xl md:text-2xl text-black tracking-tight uppercase leading-none">
+                  {t('nav.builder')}
+                </h1>
+                {(resumeData.personalInfo?.targetJobTitle ||
+                  resumeData.personalInfo?.targetCompany) && (
+                  <span className="text-xs font-mono text-steel-grey uppercase tracking-wider truncate">
+                    <span className="text-black font-bold">
+                      {resumeData.personalInfo?.targetJobTitle || '—'}
                     </span>
-                  )}
-                  {hasUnsavedChanges && (
-                    <span className="flex items-center gap-1 text-xs font-mono text-amber-600">
-                      <AlertTriangle className="w-3 h-3" />
-                      {t('builder.unsavedDraft')}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <Button
-                    variant="link"
-                    onClick={() => router.push('/dashboard')}
-                    className="mb-2 -ml-1"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    {t('nav.backToDashboard')}
-                  </Button>
-                  <div className="flex items-center gap-3">
-                    <h1 className="font-serif text-3xl md:text-5xl text-black tracking-tight leading-[0.95] uppercase">
-                      {t('nav.builder')}
-                    </h1>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setHeaderCollapsed(true)}
-                      aria-label="Collapse header"
-                      className="h-7 w-7 rounded-none border border-black"
-                    >
-                      <ChevronUp className="w-4 h-4" />
-                    </Button>
-                  </div>
-                  {(resumeData.personalInfo?.targetJobTitle ||
-                    resumeData.personalInfo?.targetCompany) && (
-                    <p className="mt-2 text-xs font-mono text-steel-grey uppercase tracking-wider">
-                      Editing for:{' '}
-                      <span className="text-black font-bold">
-                        {resumeData.personalInfo?.targetJobTitle || '—'}
-                      </span>
-                      {resumeData.personalInfo?.targetCompany && (
-                        <>
-                          {' @ '}
-                          <span className="text-black font-bold">
-                            {resumeData.personalInfo.targetCompany}
-                          </span>
-                        </>
-                      )}
-                    </p>
-                  )}
-                  <div className="mt-3 flex items-center gap-3">
-                    <p className="text-sm font-mono text-blue-700 uppercase tracking-wide font-bold">
-                      {'// '}
-                      {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
-                    </p>
-                    {hasUnsavedChanges && (
-                      <span className="flex items-center gap-1 text-xs font-mono text-amber-600 bg-amber-50 px-2 py-1 border border-amber-200">
-                        <AlertTriangle className="w-3 h-3" />
-                        {t('builder.unsavedDraft')}
-                      </span>
+                    {resumeData.personalInfo?.targetCompany && (
+                      <>
+                        {' @ '}
+                        <span className="text-black font-bold">
+                          {resumeData.personalInfo.targetCompany}
+                        </span>
+                      </>
                     )}
-                  </div>
-                </>
-              )}
+                  </span>
+                )}
+                <span className="text-xs font-mono text-blue-700 uppercase tracking-wide font-bold">
+                  {'// '}
+                  {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
+                </span>
+                {hasUnsavedChanges && (
+                  <span className="flex items-center gap-1 text-xs font-mono text-amber-600 bg-amber-50 px-2 py-1 border border-amber-200">
+                    <AlertTriangle className="w-3 h-3" />
+                    {t('builder.unsavedDraft')}
+                  </span>
+                )}
+              </div>
             </div>
 
-            <div className={`flex gap-3 items-center ${headerCollapsed ? 'mt-0' : 'mt-4 md:mt-0'}`}>
-              {headerCollapsed && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setHeaderCollapsed(false)}
-                  aria-label="Expand header"
-                  className="h-7 w-7 rounded-none border border-black"
-                >
-                  <ChevronDown className="w-4 h-4" />
-                </Button>
-              )}
+            <div className="flex gap-3 items-center mt-2 md:mt-0">
               {/* Resume tab actions */}
               {activeTab === 'resume' && (
                 <>
@@ -1226,7 +1141,11 @@ const ResumeBuilderContent = () => {
 
               {/* JD Match Comparison */}
               {activeTab === 'jd-match' && jobDescription && (
-                <JDComparisonView jobDescription={jobDescription} resumeData={resumeData} />
+                <JDComparisonView
+                  jobDescription={jobDescription}
+                  resumeData={resumeData}
+                  jobKeywords={jobKeywords}
+                />
               )}
 
               {/* Remarks Preview */}
