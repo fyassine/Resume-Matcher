@@ -122,6 +122,7 @@ class PersonalInfo(BaseModel):
     """Personal information section."""
 
     name: str = ""
+    title: str | None = None
     email: str = ""
     phone: str = ""
     location: str = ""

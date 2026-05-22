@@ -2,20 +2,32 @@
 
 import { useMemo } from 'react';
 import { type ResumeData } from '@/components/dashboard/resume-component';
-import { segmentTextByKeywords } from '@/lib/utils/keyword-matcher';
+import { segmentTextByKeywords, phraseStems } from '@/lib/utils/keyword-matcher';
 import { FileUser, Briefcase, GraduationCap, FolderKanban, Wrench } from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 
 interface HighlightedResumeViewProps {
   resumeData: ResumeData;
+  /** Set of stemmed JD tokens — drives bullet / paragraph highlighting. */
   keywords: Set<string>;
+  /**
+   * Set of stemmed JD phrases (joined by single space) — drives whole-phrase
+   * matching on skill chips. A chip highlights iff its full stemmed phrase
+   * matches one of these. Optional so the fallback (no LLM keywords) path
+   * still works.
+   */
+  phraseSet?: Set<string>;
 }
 
 /**
  * Display resume content with matching keywords highlighted.
  * Shows all resume sections with visual highlighting of JD matches.
  */
-export function HighlightedResumeView({ resumeData, keywords }: HighlightedResumeViewProps) {
+export function HighlightedResumeView({
+  resumeData,
+  keywords,
+  phraseSet,
+}: HighlightedResumeViewProps) {
   const { t } = useTranslations();
 
   return (
@@ -135,7 +147,7 @@ export function HighlightedResumeView({ resumeData, keywords }: HighlightedResum
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {resumeData.additional.technicalSkills.map((skill, i) => (
-                      <SkillTag key={i} text={skill} keywords={keywords} />
+                      <SkillTag key={i} text={skill} phraseSet={phraseSet} />
                     ))}
                   </div>
                 </div>
@@ -148,7 +160,7 @@ export function HighlightedResumeView({ resumeData, keywords }: HighlightedResum
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {resumeData.additional.languages.map((lang, i) => (
-                    <SkillTag key={i} text={lang} keywords={keywords} />
+                    <SkillTag key={i} text={lang} phraseSet={phraseSet} />
                   ))}
                 </div>
               </div>
@@ -209,7 +221,7 @@ function HighlightedText({ text, keywords }: { text: string; keywords: Set<strin
     <span>
       {segments.map((segment, i) =>
         segment.isMatch ? (
-          <mark key={i} className="bg-yellow-200 text-black px-0.5">
+          <mark key={i} className="bg-black text-white px-0.5">
             {segment.text}
           </mark>
         ) : (
@@ -221,15 +233,20 @@ function HighlightedText({ text, keywords }: { text: string; keywords: Set<strin
 }
 
 /**
- * Skill tag with optional highlighting
+ * Skill tag with whole-phrase stem matching.
+ *
+ * A chip highlights iff the stemmed form of its label appears as a whole
+ * phrase in the JD's stemmed-phrase set. "Graph Neural Networks" only
+ * highlights when the JD contains the contiguous sequence
+ * `graph neural network` — not when only one of those tokens appears.
  */
-function SkillTag({ text, keywords }: { text: string; keywords: Set<string> }) {
-  const isMatch = keywords.has(text.toLowerCase());
+function SkillTag({ text, phraseSet }: { text: string; phraseSet?: Set<string> }) {
+  const isMatch = phraseSet ? phraseSet.has(phraseStems(text).join(' ')) : false;
 
   return (
     <span
       className={`inline-block px-2 py-0.5 text-xs ${
-        isMatch ? 'bg-yellow-200 text-black font-medium' : 'bg-background text-ink-soft'
+        isMatch ? 'bg-black text-white font-medium' : 'bg-background text-ink-soft'
       }`}
     >
       {text}

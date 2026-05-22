@@ -274,7 +274,10 @@
       "stats": {
         "keywordsExtracted": "{count} palavras-chave extraídas",
         "matchesFound": "{count} correspondências encontradas",
-        "matchRateLabel": "Taxa de Correspondência:"
+        "matchRateLabel": "Taxa de Correspondência:",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {

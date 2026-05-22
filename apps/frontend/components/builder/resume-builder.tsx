@@ -42,6 +42,7 @@ import {
   generateOutreachMessage,
   fetchJobDescription,
   exportApplications,
+  type JobKeywordsResponse,
 } from '@/lib/api/resume';
 import { JDComparisonView } from './jd-comparison-view';
 import { ChecklistPanel } from './checklist-panel';
@@ -165,6 +166,7 @@ const ResumeBuilderContent = () => {
 
   // JD comparison state
   const [jobDescription, setJobDescription] = useState<string | null>(null);
+  const [jobKeywords, setJobKeywords] = useState<JobKeywordsResponse | null>(null);
 
   // AI Regenerate wizard
   const regenerateWizard = useRegenerateWizard({
@@ -417,17 +419,20 @@ const ResumeBuilderContent = () => {
           const data = await fetchJobDescription(resumeId);
           if (!cancelled) {
             setJobDescription(data.content);
+            setJobKeywords(data.job_keywords ?? null);
           }
         } catch (err) {
           // JD might not be available for older resumes
           if (!cancelled) {
             console.warn('Could not fetch job description:', err);
             setJobDescription(null);
+            setJobKeywords(null);
           }
         }
       } else {
         // Clear job description when switching to non-tailored resume
         setJobDescription(null);
+        setJobKeywords(null);
       }
     };
 
@@ -901,7 +906,11 @@ const ResumeBuilderContent = () => {
               {activeTab === 'resume' && (
                 <>
                   <FormattingControls settings={templateSettings} onChange={handleSettingsChange} />
-                  <ResumeForm resumeData={resumeData} onUpdate={handleUpdate} />
+                  <ResumeForm
+                    resumeData={resumeData}
+                    onUpdate={handleUpdate}
+                    isTailoredResume={isTailoredResume}
+                  />
                 </>
               )}
 

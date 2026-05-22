@@ -689,7 +689,7 @@ export default function DashboardPage() {
                   {t('dashboard.statusLine', { status: getStatusDisplay().text })}
                 </div>
                 {(processingStatus === 'failed' || processingStatus === 'processing') && (
-                  <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
                     <Button
                       variant="outline"
                       size="sm"

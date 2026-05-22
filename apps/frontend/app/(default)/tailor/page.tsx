@@ -12,6 +12,7 @@ import {
   uploadJobDescriptions,
   previewImproveResume,
   confirmImproveResume,
+  extractApiDetail,
 } from '@/lib/api/resume';
 import { fetchPromptConfig, type PromptOption } from '@/lib/api/config';
 import { Dropdown } from '@/components/ui/dropdown';
@@ -256,7 +257,9 @@ export default function TailorPage() {
       setPendingResult(null);
     } catch (err) {
       console.error(err);
-      const errorMessage = t('tailor.errors.failedToConfirm');
+      const fallback = t('tailor.errors.failedToConfirm');
+      const detail = extractApiDetail(err);
+      const errorMessage = detail ? `${fallback} ${detail}` : fallback;
       setError(errorMessage);
       setDiffConfirmError(errorMessage);
     } finally {

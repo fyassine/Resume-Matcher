@@ -274,7 +274,10 @@
       "stats": {
         "keywordsExtracted": "抽出キーワード数: {count}",
         "matchesFound": "一致数: {count}",
-        "matchRateLabel": "一致率:"
+        "matchRateLabel": "一致率:",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {

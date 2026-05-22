@@ -45,9 +45,14 @@ import { useTranslations } from '@/lib/i18n';
 interface ResumeFormProps {
   resumeData: ResumeData;
   onUpdate: (data: ResumeData) => void;
+  isTailoredResume?: boolean;
 }
 
-export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) => {
+export const ResumeForm: React.FC<ResumeFormProps> = ({
+  resumeData,
+  onUpdate,
+  isTailoredResume = false,
+}) => {
   const { t } = useTranslations();
 
   // Get section metadata, falling back to defaults
@@ -218,6 +223,7 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
             <PersonalInfoForm
               data={resumeData.personalInfo || ({} as PersonalInfo)}
               onChange={(data) => onUpdate({ ...resumeData, personalInfo: data })}
+              isTailoredResume={isTailoredResume}
             />
           );
 

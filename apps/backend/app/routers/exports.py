@@ -47,7 +47,6 @@ _EXCEL_COLUMNS = [
     "Applied At",
     "Resume File",
     "Cover Letter File",
-    "Motivation",
     "Remarks",
 ]
 
@@ -172,7 +171,6 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
         name = personal_info.get("name") or ""
         job_title = personal_info.get("targetJobTitle") or ""
         company = personal_info.get("targetCompany") or ""
-        motivation = personal_info.get("motivation") or ""
         resume_id = resume["resume_id"]
 
         resume_filename = _build_filename(name, job_title, company, resume_id, "resume")
@@ -208,13 +206,12 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
                 _format_applied_at(resume.get("applied_at")),
                 resume_filename,
                 cover_letter_filename,
-                motivation,
                 request.remarks.get(resume_id, ""),
             ]
         )
 
     # Reasonable column widths
-    column_widths = [36, 24, 14, 22, 48, 48, 60, 60]
+    column_widths = [36, 24, 14, 22, 48, 48, 60]
     for idx, width in enumerate(column_widths, start=1):
         ws.column_dimensions[ws.cell(row=1, column=idx).column_letter].width = width
 

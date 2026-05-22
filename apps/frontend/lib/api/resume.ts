@@ -8,7 +8,7 @@ import { API_BASE, apiPost, apiPatch, apiDelete, apiFetch } from './client';
 interface ProcessedResume {
   personalInfo?: {
     name?: string;
-    title?: string;
+    title?: string | null;
     email?: string;
     phone?: string;
     location?: string;
@@ -112,6 +112,24 @@ export interface ResumeListItem {
   applied_at?: string | null;
   // Optional lightweight snippet of associated job description (populated client-side)
   jobSnippet?: string;
+}
+
+// Errors thrown by postImprove embed the raw response body, which is usually
+// FastAPI's `{"detail": "..."}`. This pulls the human-readable detail back out
+// so UI layers can show the actual reason (e.g. which validation failed).
+export function extractApiDetail(err: unknown): string | null {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const braceIndex = message.indexOf('{');
+  if (braceIndex === -1) return null;
+  try {
+    const parsed = JSON.parse(message.slice(braceIndex));
+    if (parsed && typeof parsed === 'object' && typeof parsed.detail === 'string') {
+      return parsed.detail;
+    }
+  } catch {
+    // Not JSON — fall through.
+  }
+  return null;
 }
 
 async function postImprove(
@@ -405,10 +423,22 @@ export async function retryProcessing(resumeId: string): Promise<ResumeUploadRes
   return res.json();
 }
 
-/** Fetches the job description used to tailor a resume */
-export async function fetchJobDescription(
-  resumeId: string
-): Promise<{ job_id: string; content: string }> {
+/** Cached LLM-extracted keyword buckets used by the JD-match scoring. */
+export interface JobKeywordsResponse {
+  required_skills: string[];
+  preferred_skills: string[];
+  keywords: string[];
+}
+
+export interface JobDescriptionResponse {
+  job_id: string;
+  content: string;
+  job_keywords: JobKeywordsResponse | null;
+  job_keywords_hash?: string | null;
+}
+
+/** Fetches the job description and cached extracted keywords for a tailored resume. */
+export async function fetchJobDescription(resumeId: string): Promise<JobDescriptionResponse> {
   const res = await apiFetch(`/resumes/${encodeURIComponent(resumeId)}/job-description`);
   if (!res.ok) {
     const text = await res.text().catch(() => '');

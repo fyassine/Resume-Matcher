@@ -34,18 +34,155 @@ logger = logging.getLogger(__name__)
 MAX_JD_LENGTH = 2000
 MIN_TRUNCATION_WARNING_LENGTH = 1500
 
+# Top-level resume subtrees the refinement passes must never mutate. These
+# mirror the blocked path prefixes in improver._BLOCKED_PATH_PREFIXES — the
+# diff applier already refuses to touch them, and the refiner must too. The
+# confirm endpoint compares personalInfo byte-for-byte against the original,
+# so any silent rewrite here (e.g. AI phrase scrubbing inside personalInfo.title)
+# causes the confirm step to fail with a generic 400.
+_IMMUTABLE_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
+    {"personalInfo", "customSections", "sectionMeta"}
+)
+
+
+# Acronyms that must match exactly (no stemming). Stored lowercased; matched
+# case-insensitively with word boundaries.
+_ACRONYM_WHITELIST: frozenset[str] = frozenset(
+    {"mri", "ct", "phd", "msc", "bsc", "ros", "rag", "nlp", "gnn", "gpu", "cnn", "lstm"}
+)
+
+
+def _porter_stem(word: str) -> str:
+    """Minimal Porter stemmer (steps 1a, 1b, 2-suffix subset, silent-e).
+
+    Trades full Porter fidelity for ~80 LOC of dependency-free code. Covers
+    the plural/singular and -ing/-ed forms that dominate JD/resume mismatches
+    ("imaging" ↔ "image", "algorithms" ↔ "algorithm").
+
+    Kept in lockstep with `stemToken` in
+    `apps/frontend/lib/utils/keyword-matcher.ts`.
+    """
+    w = word.lower()
+    if len(w) < 3:
+        return w
+
+    # Step 1a: plurals
+    if w.endswith("sses"):
+        w = w[:-2]
+    elif w.endswith("ies"):
+        w = w[:-2]
+    elif w.endswith("ss"):
+        pass
+    elif w.endswith("s"):
+        w = w[:-1]
+
+    # Step 1b: -ed / -ing (only if the stem contains a vowel)
+    def _has_vowel(s: str) -> bool:
+        return any(c in "aeiou" for c in s)
+
+    changed = False
+    if w.endswith("eed"):
+        if _has_vowel(w[:-3]):
+            w = w[:-1]
+    elif w.endswith("ed") and _has_vowel(w[:-2]):
+        w = w[:-2]
+        changed = True
+    elif w.endswith("ing") and _has_vowel(w[:-3]):
+        w = w[:-3]
+        changed = True
+
+    if changed:
+        if w.endswith(("at", "bl", "iz")):
+            w = w + "e"
+        elif (
+            len(w) >= 2
+            and w[-1] == w[-2]
+            and w[-1] not in "lsz"
+        ):
+            w = w[:-1]
+        elif (
+            len(w) == 3
+            and w[-1] not in "aeiou"
+            and w[-2] in "aeiou"
+            and w[-3] not in "aeiou"
+        ):
+            w = w + "e"
+
+    # Step 2-ish: drop common derivational suffixes
+    for suffix in ("ization", "ational", "tional", "ation", "ment", "ness", "ity", "ly"):
+        if w.endswith(suffix) and len(w) - len(suffix) >= 3:
+            w = w[: -len(suffix)]
+            break
+
+    # Drop a trailing silent "e" so "image"/"imaging"/"imaged" collapse to the
+    # same stem. Skips ≤3-char words and -e after a vowel ("the", "see").
+    if len(w) >= 4 and w.endswith("e") and w[-2] not in "aeiou":
+        w = w[:-1]
+
+    # Final: "y" → "i" so "frequency"/"frequencies" align
+    if len(w) >= 3 and w.endswith("y") and w[-2] not in "aeiou":
+        w = w[:-1] + "i"
+
+    return w
+
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def _tokenize(text: str) -> list[str]:
+    """Lowercase tokenizer: alphanumeric runs and hyphenated compounds."""
+    return _TOKEN_RE.findall(text.lower())
+
+
+def _stem_tokens(text: str) -> list[str]:
+    """Tokenize + stem. Acronyms in the whitelist keep their literal form."""
+    return [
+        tok if tok in _ACRONYM_WHITELIST else _porter_stem(tok)
+        for tok in _tokenize(text)
+    ]
+
+
+def _phrase_stems(phrase: str) -> list[str]:
+    """Stemmed tokens of a JD keyword (may be 1+ tokens)."""
+    return _stem_tokens(phrase)
+
+
+def _contains_phrase(needle_stems: list[str], haystack_stems: list[str]) -> bool:
+    """Sliding-window contiguous match of `needle_stems` in `haystack_stems`."""
+    if not needle_stems:
+        return False
+    n = len(needle_stems)
+    if n > len(haystack_stems):
+        return False
+    if n == 1:
+        return needle_stems[0] in haystack_stems
+    for i in range(len(haystack_stems) - n + 1):
+        if haystack_stems[i : i + n] == needle_stems:
+            return True
+    return False
+
 
 def _keyword_in_text(keyword: str, text: str) -> bool:
-    """Check if keyword exists as a whole term in text.
+    """Check if a JD keyword is present in resume text.
 
-    SVC-010: Uses term boundaries instead of substring matching to avoid
-    false positives like 'python' matching 'pythonic' or 'go' matching 'going'.
+    JDM-001:
+    - Acronyms in the whitelist match case-insensitively with word boundaries
+      (no stemming): avoids 'ct' matching inside 'connect'.
+    - Multi-word phrases match as a contiguous sequence of stemmed tokens
+      ('medical imaging' ↔ 'medical imaging analysis').
+    - Single-token keywords match on the stemmed form, so 'algorithms' ↔
+      'algorithm', 'frameworks' ↔ 'framework', 'imaging' ↔ 'image'.
     """
-    escaped = re.escape(keyword.strip().lower())
-    if not escaped:
+    kw = keyword.strip().lower()
+    if not kw:
         return False
-    pattern = rf"(?<!\w){escaped}(?!\w)"
-    return bool(re.search(pattern, text.lower()))
+
+    if kw in _ACRONYM_WHITELIST:
+        escaped = re.escape(kw)
+        pattern = rf"(?<!\w){escaped}(?!\w)"
+        return bool(re.search(pattern, text.lower()))
+
+    return _contains_phrase(_phrase_stems(kw), _stem_tokens(text))
 
 
 def _normalize_skill_key(skill: str) -> str:
@@ -274,13 +411,20 @@ def remove_ai_phrases(
                 cleaned = pattern.sub(replacement, cleaned)
         return cleaned
 
-    def clean_recursive(obj: Any) -> Any:
+    def clean_recursive(obj: Any, depth: int = 0) -> Any:
         if isinstance(obj, str):
             return clean_text(obj)
         elif isinstance(obj, list):
-            return [clean_recursive(item) for item in obj]
+            return [clean_recursive(item, depth + 1) for item in obj]
         elif isinstance(obj, dict):
-            return {k: clean_recursive(v) for k, v in obj.items()}
+            return {
+                k: (
+                    copy.deepcopy(v)
+                    if depth == 0 and k in _IMMUTABLE_TOP_LEVEL_KEYS
+                    else clean_recursive(v, depth + 1)
+                )
+                for k, v in obj.items()
+            }
         return obj
 
     cleaned_data = clean_recursive(data)
@@ -562,34 +706,83 @@ def fix_alignment_violations(
     return fixed
 
 
+# Weights applied when computing the keyword match score. Required skills
+# dominate; "keywords" are background context.
+_KEYWORD_WEIGHTS: dict[str, float] = {
+    "required_skills": 2.0,
+    "preferred_skills": 1.5,
+    "keywords": 1.0,
+}
+
+
+def compute_keyword_match_detail(
+    resume: dict[str, Any],
+    jd_keywords: dict[str, Any],
+) -> dict[str, Any]:
+    """Weighted JD keyword match with matched/missing breakdown.
+
+    JDM-001: Weighted scoring (required > preferred > keywords) over the
+    LLM-extracted keyword buckets. Mirrors `calculateWeightedMatchStats` in
+    the frontend so the UI and the refinement loop optimize against the same
+    score.
+    """
+    resume_text = _extract_all_text(resume)
+
+    matched: list[dict[str, Any]] = []
+    missing: list[dict[str, Any]] = []
+    matched_weight = 0.0
+    total_weight = 0.0
+
+    # Highest-priority bucket wins on duplicates across buckets.
+    seen: set[str] = set()
+    for bucket, weight in _KEYWORD_WEIGHTS.items():
+        values = jd_keywords.get(bucket, [])
+        if not isinstance(values, list):
+            continue
+        for raw in values:
+            if not isinstance(raw, str):
+                continue
+            kw = raw.strip()
+            if not kw:
+                continue
+            key = kw.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+
+            total_weight += weight
+            entry = {"keyword": kw, "bucket": bucket, "weight": weight}
+            if _keyword_in_text(kw, resume_text):
+                matched.append(entry)
+                matched_weight += weight
+            else:
+                missing.append(entry)
+
+    if total_weight <= 0:
+        logger.warning("No keywords found in job description")
+        score = 0.0
+    else:
+        score = (matched_weight / total_weight) * 100
+
+    return {
+        "score": score,
+        "matched": matched,
+        "missing": missing,
+        "matched_weight": matched_weight,
+        "total_weight": total_weight,
+    }
+
+
 def calculate_keyword_match(
     resume: dict[str, Any],
     jd_keywords: dict[str, Any],
 ) -> float:
-    """Calculate keyword match percentage.
+    """Calculate weighted JD keyword match percentage (0.0–100.0).
 
-    Args:
-        resume: Resume data dictionary
-        jd_keywords: Extracted job keywords
-
-    Returns:
-        Match percentage (0.0 to 100.0)
+    Backwards-compatible wrapper around :func:`compute_keyword_match_detail`,
+    used by the refinement loop.
     """
-    resume_text = _extract_all_text(resume).lower()
-
-    all_keywords: set[str] = set()
-    all_keywords.update(jd_keywords.get("required_skills", []))
-    all_keywords.update(jd_keywords.get("preferred_skills", []))
-    all_keywords.update(jd_keywords.get("keywords", []))
-
-    # SVC-009: Return 0% if no keywords (not 100% - that's misleading)
-    if not all_keywords:
-        logger.warning("No keywords found in job description")
-        return 0.0
-
-    # SVC-010: Use word boundary matching instead of substring
-    matched = sum(1 for kw in all_keywords if _keyword_in_text(kw, resume_text))
-    return (matched / len(all_keywords)) * 100
+    return compute_keyword_match_detail(resume, jd_keywords)["score"]
 
 
 def _extract_all_text(data: dict[str, Any]) -> str:

@@ -21,11 +21,11 @@ export const SwissGrid = ({ children }: { children: React.ReactNode }) => {
       {/* 2. The Main Container: Sharp black borders, creating the "Canvas" */}
       <div className="w-full max-w-[86rem] max-h-full border border-black bg-background shadow-sw-lg flex flex-col overflow-hidden">
         {/* Header Section - stays above hovered cards */}
-        <div className="border-b border-black p-8 md:p-12 shrink-0 bg-background relative z-30">
-          <h1 className="font-serif text-5xl md:text-7xl text-black tracking-tight leading-[0.95] uppercase">
+        <div className="border-b border-black py-3 px-6 md:px-8 shrink-0 bg-background relative z-30">
+          <h1 className="font-serif text-xl md:text-2xl text-black tracking-tight uppercase leading-none">
             {t('nav.dashboard')}
           </h1>
-          <p className="mt-6 text-sm font-mono text-blue-700 uppercase tracking-wide max-w-md font-bold">
+          <p className="mt-1 text-xs font-mono text-blue-700 uppercase tracking-wide font-bold">
             {'// '}
             {t('dashboard.selectModule')}
           </p>

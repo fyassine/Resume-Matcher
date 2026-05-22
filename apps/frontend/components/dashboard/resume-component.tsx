@@ -15,6 +15,7 @@ import baseStyles from '@/components/resume/styles/_base.module.css';
 
 export interface PersonalInfo {
   name?: string;
+  title?: string | null;
   email?: string;
   phone?: string;
   location?: string;

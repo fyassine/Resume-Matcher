@@ -274,7 +274,10 @@
       "stats": {
         "keywordsExtracted": "{count} palabras clave extraídas",
         "matchesFound": "{count} coincidencias encontradas",
-        "matchRateLabel": "Tasa de coincidencia:"
+        "matchRateLabel": "Tasa de coincidencia:",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {

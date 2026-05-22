@@ -119,6 +119,21 @@ def _normalize_personal_info_value(value: Any) -> str:
     )
 
 
+# Fields that are only populated during tailoring and are legitimately absent
+# (or null) on the master resume. The personalInfo validator must not compare
+# these — they will always differ between master (null/absent) and improved
+# (set by the tailor flow or defaulted by Pydantic). Also includes legacy
+# snake_case variants produced by the old PDF parser.
+_TAILORED_ONLY_PERSONAL_INFO_FIELDS: frozenset[str] = frozenset({
+    "targetJobTitle",
+    "targetCompany",
+    "motivation",
+    "applicationFormLink",
+    "target_job_title",   # legacy snake_case from old parser
+    "target_company",     # legacy snake_case from old parser
+})
+
+
 def _raise_improve_error(
     action: str,
     stage: str,
@@ -434,7 +449,9 @@ def _validate_confirm_payload(
         raise ValueError(
             f"Improved personalInfo is not a dict: {type(improved_info).__name__}"
         )
-    fields = set(original_info.keys()) | set(improved_info.keys())
+    fields = (
+        set(original_info.keys()) | set(improved_info.keys())
+    ) - _TAILORED_ONLY_PERSONAL_INFO_FIELDS
     mismatches = [
         field
         for field in sorted(fields)
@@ -907,8 +924,36 @@ async def _improve_preview_flow(
         if refinement_attempted:
             response_warnings.append(f"Refinement failed: {str(e)}")
 
+    # Defensive: the diff applier blocks personalInfo mutations, but any
+    # post-diff step (refinement, future passes) could regress. Detect drift
+    # *here*, before the preview hash is stored, so the bad payload never
+    # reaches confirm. Restore personalInfo from the original on drift so the
+    # rest of the improvement is still usable.
+    original_resume_data_for_check = _get_original_resume_data(resume)
+    try:
+        _validate_confirm_payload(original_resume_data_for_check, improved_data)
+    except ValueError as drift_error:
+        logger.error(
+            "Preview produced personalInfo drift for resume=%s job=%s: %s. "
+            "Restoring personalInfo from original.",
+            request.resume_id,
+            request.job_id,
+            drift_error,
+        )
+        if isinstance(original_resume_data_for_check, dict):
+            original_personal_info = original_resume_data_for_check.get("personalInfo")
+            if original_personal_info is not None:
+                improved_data["personalInfo"] = copy.deepcopy(original_personal_info)
+        response_warnings.append(
+            "Personal info fields were preserved from the original resume."
+        )
+
     improved_text = json.dumps(improved_data, indent=2)
-    preview_hash = _hash_improved_data(improved_data)
+    # Hash the Pydantic-normalized form so it matches what confirm will compute.
+    # At confirm, request.improved_data.model_dump() runs the same normalization
+    # (strips unknown fields, adds schema defaults) — the hashes must align.
+    normalized_for_hash = ResumeData.model_validate(improved_data).model_dump()
+    preview_hash = _hash_improved_data(normalized_for_hash)
     preview_hashes = job.get("preview_hashes")
     if not isinstance(preview_hashes, dict):
         preview_hashes = {}
@@ -996,10 +1041,19 @@ async def improve_resume_confirm_endpoint(
         try:
             _validate_confirm_payload(_get_original_resume_data(resume), improved_data)
         except ValueError as e:
-            logger.warning("Resume confirm rejected: %s", e)
+            reason = str(e)
+            logger.warning(
+                "Resume confirm rejected: personalInfo validation failed for resume=%s job=%s: %s",
+                request.resume_id,
+                request.job_id,
+                reason,
+            )
             raise HTTPException(
                 status_code=400,
-                detail="Invalid improved resume data. Please retry preview.",
+                detail=(
+                    f"Improved resume modified read-only personal info ({reason}). "
+                    "Please retry preview."
+                ),
             )
         preview_hashes = job.get("preview_hashes")
         allowed_hashes: set[str] = set()
@@ -1016,7 +1070,8 @@ async def improve_resume_confirm_endpoint(
 
         if not allowed_hashes:
             logger.warning(
-                "Rejecting confirm; preview hash missing for job %s.",
+                "Resume confirm rejected: preview hash missing for resume=%s job=%s.",
+                request.resume_id,
                 request.job_id,
             )
             raise HTTPException(
@@ -1026,10 +1081,20 @@ async def improve_resume_confirm_endpoint(
 
         request_hash = _hash_improved_data(improved_data)
         if request_hash not in allowed_hashes:
-            logger.warning("Resume confirm rejected due to preview hash mismatch.")
+            logger.warning(
+                "Resume confirm rejected: preview hash mismatch for resume=%s job=%s "
+                "(got=%s, allowed=%d hash(es)).",
+                request.resume_id,
+                request.job_id,
+                request_hash[:12],
+                len(allowed_hashes),
+            )
             raise HTTPException(
                 status_code=400,
-                detail="Invalid improved resume data. Please retry preview.",
+                detail=(
+                    "Improved resume payload does not match the previewed version. "
+                    "Please retry preview."
+                ),
             )
 
         stage = "calculate_diff"
@@ -1802,9 +1867,31 @@ async def get_job_description_for_resume(resume_id: str) -> dict:
             detail="The associated job description was not found.",
         )
 
+    # JDM-001: Expose the cached LLM-extracted keywords so the frontend
+    # JD-match view can score against the same buckets the refinement loop
+    # optimizes against. Only the keyword buckets the matcher uses are
+    # returned. If the cache is missing (older data), the frontend falls back
+    # to local extraction — we never trigger a fresh LLM call from this read.
+    raw_keywords = job.get("job_keywords")
+    job_keywords: dict[str, list[str]] | None = None
+    if isinstance(raw_keywords, dict):
+        job_keywords = {
+            "required_skills": [
+                s for s in raw_keywords.get("required_skills", []) if isinstance(s, str)
+            ],
+            "preferred_skills": [
+                s for s in raw_keywords.get("preferred_skills", []) if isinstance(s, str)
+            ],
+            "keywords": [
+                s for s in raw_keywords.get("keywords", []) if isinstance(s, str)
+            ],
+        }
+
     return {
         "job_id": job["job_id"],
         "content": job["content"],
+        "job_keywords": job_keywords,
+        "job_keywords_hash": job.get("job_keywords_hash"),
     }
 
 
