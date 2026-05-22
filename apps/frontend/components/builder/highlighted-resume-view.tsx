@@ -33,14 +33,16 @@ export function HighlightedResumeView({
   return (
     <div className="h-full flex flex-col">
       {/* Header */}
-      <div className="flex items-center gap-2 p-4 border-b border-paper-tint bg-paper-tint">
-        <FileUser className="w-4 h-4 text-ink-soft" />
-        <h3 className="font-mono text-sm font-bold uppercase text-ink-soft">
-          {t('builder.jdMatch.yourResume')}
-        </h3>
-        <span className="text-xs text-steel-grey ml-2">
-          {t('builder.jdMatch.matchingKeywordsHighlighted')}
-        </span>
+      <div className="flex items-center gap-2 px-4 py-3 border-b border-paper-tint bg-paper-tint">
+        <FileUser className="w-4 h-4 text-ink-soft shrink-0" />
+        <div className="flex flex-col">
+          <h3 className="font-mono text-xs font-bold uppercase text-ink-soft">
+            {t('builder.jdMatch.yourResume')}
+          </h3>
+          <span className="text-[10px] text-steel-grey font-mono leading-tight">
+            {t('builder.jdMatch.matchingKeywordsHighlighted')}
+          </span>
+        </div>
       </div>
 
       {/* Content */}
@@ -48,7 +50,9 @@ export function HighlightedResumeView({
         {/* Summary */}
         {resumeData.summary && (
           <Section title={t('resume.sections.summary')} icon={<FileUser className="w-4 h-4" />}>
-            <HighlightedText text={resumeData.summary} keywords={keywords} />
+            <p className="text-xs leading-relaxed text-ink-soft">
+              <HighlightedText text={resumeData.summary} keywords={keywords} />
+            </p>
           </Section>
         )}
 
@@ -68,7 +72,7 @@ export function HighlightedResumeView({
                 </div>
                 {exp.years && <div className="text-xs text-steel-grey mb-1">{exp.years}</div>}
                 {exp.description && (
-                  <ul className="list-disc list-inside space-y-1 text-sm">
+                  <ul className="list-disc list-inside space-y-1 text-xs">
                     {exp.description.map((bullet, i) => (
                       <li key={i} className="text-ink-soft">
                         <HighlightedText text={bullet} keywords={keywords} />
@@ -123,7 +127,7 @@ export function HighlightedResumeView({
                 </div>
                 {proj.years && <div className="text-xs text-steel-grey mb-1">{proj.years}</div>}
                 {proj.description && (
-                  <ul className="list-disc list-inside space-y-1 text-sm">
+                  <ul className="list-disc list-inside space-y-1 text-xs">
                     {proj.description.map((bullet, i) => (
                       <li key={i} className="text-ink-soft">
                         <HighlightedText text={bullet} keywords={keywords} />
@@ -172,7 +176,7 @@ export function HighlightedResumeView({
                   <div className="text-xs font-mono uppercase text-steel-grey mb-1">
                     {t('resume.sections.certifications')}
                   </div>
-                  <ul className="list-disc list-inside space-y-1 text-sm">
+                  <ul className="list-disc list-inside space-y-1 text-xs">
                     {resumeData.additional.certificationsTraining.map((cert, i) => (
                       <li key={i} className="text-ink-soft">
                         <HighlightedText text={cert} keywords={keywords} />
@@ -221,7 +225,7 @@ function HighlightedText({ text, keywords }: { text: string; keywords: Set<strin
     <span>
       {segments.map((segment, i) =>
         segment.isMatch ? (
-          <mark key={i} className="bg-black text-white px-0.5">
+          <mark key={i} className="bg-yellow-300 text-black px-0.5">
             {segment.text}
           </mark>
         ) : (
@@ -246,7 +250,7 @@ function SkillTag({ text, phraseSet }: { text: string; phraseSet?: Set<string> }
   return (
     <span
       className={`inline-block px-2 py-0.5 text-xs ${
-        isMatch ? 'bg-black text-white font-medium' : 'bg-background text-ink-soft'
+        isMatch ? 'bg-yellow-300 text-black font-medium' : 'bg-background text-ink-soft'
       }`}
     >
       {text}

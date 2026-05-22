@@ -178,8 +178,10 @@ export default function DashboardPage() {
         photoUrl: profilePhotoData,
         locale,
       });
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
-      downloadBlobAsFile(blob, `applications_${ts}.zip`);
+      if (blob) {
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+        downloadBlobAsFile(blob, `applications_${ts}.zip`);
+      }
     } catch (err) {
       console.error('Export failed:', err);
     } finally {

@@ -351,6 +351,20 @@
           "website": "https://demo-proyecto.com",
           "description": "Detalle del proyecto..."
         }
+      },
+      "hobbies": {
+        "addHobby": "Agregar pasatiempo",
+        "addFirstHobby": "Agregar primer pasatiempo",
+        "fields": {
+          "name": "Nombre del pasatiempo",
+          "where": "Dónde"
+        },
+        "placeholders": {
+          "name": "Fotografía",
+          "where": "Club / Ciudad / Organización",
+          "years": "Ene 2020 - Actualidad",
+          "description": "Qué hiciste o aprendiste..."
+        }
       }
     },
     "formatting": {
@@ -767,6 +781,7 @@
       "projects": "Proyectos",
       "skills": "Habilidades y Premios",
       "skillsOnly": "Habilidades",
+      "hobbies": "Pasatiempos",
       "certifications": "Formación y Certificaciones",
       "languages": "Idiomas",
       "awards": "Premios",

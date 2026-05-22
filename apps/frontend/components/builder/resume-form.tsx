@@ -28,6 +28,7 @@ import { ExperienceForm } from './forms/experience-form';
 import { EducationForm } from './forms/education-form';
 import { ProjectsForm } from './forms/projects-form';
 import { AdditionalForm } from './forms/additional-form';
+import { HobbiesForm } from './forms/hobbies-form';
 import { SectionHeader } from './section-header';
 import { GenericTextForm } from './forms/generic-text-form';
 import { GenericItemForm } from './forms/generic-item-form';
@@ -271,6 +272,14 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({
                 }
               }
               onChange={(data) => onUpdate({ ...resumeData, additional: data })}
+            />
+          );
+
+        case 'hobbies':
+          return (
+            <HobbiesForm
+              data={resumeData.hobbies || []}
+              onChange={(data) => onUpdate({ ...resumeData, hobbies: data })}
             />
           );
 

@@ -183,6 +183,21 @@ class Project(BaseModel):
         return _coerce_string_list(value)
 
 
+class Hobby(BaseModel):
+    """Hobby entry."""
+
+    id: int = 0
+    name: str = ""
+    where: str | None = None
+    years: str = ""
+    description: list[str] = Field(default_factory=list)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _normalize_description(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
+
 class AdditionalInfo(BaseModel):
     """Additional information section."""
 
@@ -351,6 +366,7 @@ class ResumeData(BaseModel):
     workExperience: list[Experience] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     personalProjects: list[Project] = Field(default_factory=list)
+    hobbies: list[Hobby] = Field(default_factory=list)
     additional: AdditionalInfo = Field(default_factory=AdditionalInfo)
 
     # NEW: Section metadata and custom sections

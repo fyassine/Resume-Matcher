@@ -287,7 +287,7 @@
         "title": "Title",
         "organization": "Organization",
         "location": "Location",
-        "years": "Years",
+        "years": "Month Year — Month Year",
         "descriptionPoints": "Description Points"
       },
       "actions": {
@@ -350,6 +350,20 @@
           "github": "github.com/username/project",
           "website": "https://project-demo.com",
           "description": "Project detail..."
+        }
+      },
+      "hobbies": {
+        "addHobby": "Add Hobby",
+        "addFirstHobby": "Add First Hobby",
+        "fields": {
+          "name": "Hobby Name",
+          "where": "Where"
+        },
+        "placeholders": {
+          "name": "Photography",
+          "where": "Club / City / Organisation",
+          "years": "Jan 2020 - Present",
+          "description": "What you did or learned..."
         }
       }
     },
@@ -768,6 +782,7 @@
       "projects": "Projects",
       "skills": "Skills & Awards",
       "skillsOnly": "Skills",
+      "hobbies": "Hobbies",
       "certifications": "Training & Certifications",
       "languages": "Languages",
       "awards": "Awards",

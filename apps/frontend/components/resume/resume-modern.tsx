@@ -31,7 +31,15 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
   showContactIcons = false,
   additionalSectionLabels,
 }) => {
-  const { personalInfo, summary, workExperience, education, personalProjects, additional } = data;
+  const {
+    personalInfo,
+    summary,
+    workExperience,
+    education,
+    personalProjects,
+    hobbies,
+    additional,
+  } = data;
 
   // Get sorted visible sections
   const sortedSections = getSortedSections(data);
@@ -282,6 +290,51 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
             displayName={section.displayName}
             labels={additionalSectionLabels}
           />
+        );
+
+      case 'hobbies':
+        if (!hobbies || hobbies.length === 0) return null;
+        return (
+          <div key={section.id} className={baseStyles['resume-section']}>
+            <h3 className={styles['section-title-accent']}>{section.displayName}</h3>
+            <div className={baseStyles['resume-items']}>
+              {hobbies.map((hobby) => (
+                <div key={hobby.id} className={baseStyles['resume-item']}>
+                  <div
+                    className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                  >
+                    <h4 className={baseStyles['resume-item-title']}>{hobby.name}</h4>
+                    {hobby.years && (
+                      <span className={`${baseStyles['resume-date']} ml-4`}>
+                        {formatDateRange(hobby.years)}
+                      </span>
+                    )}
+                  </div>
+                  {hobby.where && (
+                    <div
+                      className={`${baseStyles['resume-row']} ${baseStyles['resume-item-subtitle']}`}
+                    >
+                      <span>{hobby.where}</span>
+                    </div>
+                  )}
+                  {hobby.description && hobby.description.length > 0 && (
+                    <ul
+                      className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-sm']}`}
+                    >
+                      {hobby.description.map((desc, index) => (
+                        <li key={index} className="flex">
+                          <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+                          <span>
+                            <SafeHtml html={desc} />
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
         );
 
       default:

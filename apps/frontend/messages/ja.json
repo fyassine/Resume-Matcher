@@ -351,6 +351,20 @@
           "website": "https://project-demo.com",
           "description": "プロジェクト詳細..."
         }
+      },
+      "hobbies": {
+        "addHobby": "趣味を追加",
+        "addFirstHobby": "最初の趣味を追加",
+        "fields": {
+          "name": "趣味名",
+          "where": "場所"
+        },
+        "placeholders": {
+          "name": "写真撮影",
+          "where": "クラブ / 都市 / 組織",
+          "years": "2020年1月 - 現在",
+          "description": "何をしたか、何を学んだか..."
+        }
       }
     },
     "formatting": {
@@ -767,6 +781,7 @@
       "projects": "プロジェクト",
       "skills": "スキル・受賞歴",
       "skillsOnly": "スキル",
+      "hobbies": "趣味・特技",
       "certifications": "研修・資格",
       "languages": "言語",
       "awards": "受賞歴",

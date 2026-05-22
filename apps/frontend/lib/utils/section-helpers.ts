@@ -68,6 +68,15 @@ export const DEFAULT_SECTION_META: SectionMeta[] = [
     isVisible: true,
     order: 5,
   },
+  {
+    id: 'hobbies',
+    key: 'hobbies',
+    displayName: 'Hobbies',
+    sectionType: 'itemList',
+    isDefault: true,
+    isVisible: true,
+    order: 6,
+  },
 ];
 
 const DEFAULT_SECTION_DISPLAY_NAME_BY_ID: Readonly<Record<string, string>> = Object.freeze(
@@ -81,6 +90,7 @@ const DEFAULT_SECTION_I18N_KEY_BY_ID: Readonly<Record<string, string>> = Object.
   education: 'resume.sections.education',
   personalProjects: 'resume.sections.projects',
   additional: 'resume.sections.skills',
+  hobbies: 'resume.sections.hobbies',
 });
 
 /**
@@ -126,9 +136,21 @@ export function withLocalizedDefaultSections(
 
 /**
  * Get section metadata from resume data, falling back to defaults.
+ * Merges any default sections that are missing from saved metadata (e.g. newly added sections).
  */
 export function getSectionMeta(resumeData: ResumeData): SectionMeta[] {
-  return resumeData.sectionMeta?.length ? resumeData.sectionMeta : DEFAULT_SECTION_META;
+  if (!resumeData.sectionMeta?.length) return DEFAULT_SECTION_META;
+
+  const saved = resumeData.sectionMeta;
+  const savedIds = new Set(saved.map((s) => s.id));
+  const maxOrder = Math.max(...saved.map((s) => s.order), 0);
+
+  const missing = DEFAULT_SECTION_META.filter((s) => !savedIds.has(s.id)).map((s, i) => ({
+    ...s,
+    order: maxOrder + 1 + i,
+  }));
+
+  return missing.length ? [...saved, ...missing] : saved;
 }
 
 /**

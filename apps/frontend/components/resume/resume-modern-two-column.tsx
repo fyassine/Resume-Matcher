@@ -36,7 +36,15 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
   sectionHeadings,
   fallbackLabels,
 }) => {
-  const { personalInfo, summary, workExperience, education, personalProjects, additional } = data;
+  const {
+    personalInfo,
+    summary,
+    workExperience,
+    education,
+    personalProjects,
+    hobbies,
+    additional,
+  } = data;
 
   // Get sorted visible sections
   const sortedSections = getSortedSections(data);
@@ -371,6 +379,52 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
                 </ul>
               </div>
             )}
+
+          {/* Hobbies Section */}
+          {isSectionVisible('hobbies') && hobbies && hobbies.length > 0 && (
+            <div className={baseStyles['resume-section']}>
+              <h3 className={styles.sectionTitleAccent}>
+                {getSectionDisplayName('hobbies', 'Hobbies')}
+              </h3>
+              <div className={baseStyles['resume-items']}>
+                {hobbies.map((hobby) => (
+                  <div key={hobby.id} className={baseStyles['resume-item']}>
+                    <div
+                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                    >
+                      <h4 className={baseStyles['resume-item-title-sm']}>{hobby.name}</h4>
+                      {hobby.years && (
+                        <span className={`${baseStyles['resume-date']} ml-2`}>
+                          {formatDateRange(hobby.years)}
+                        </span>
+                      )}
+                    </div>
+                    {hobby.where && (
+                      <div
+                        className={`${baseStyles['resume-row-tight']} ${baseStyles['resume-item-subtitle-sm']}`}
+                      >
+                        <span>{hobby.where}</span>
+                      </div>
+                    )}
+                    {hobby.description && hobby.description.length > 0 && (
+                      <ul
+                        className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}
+                      >
+                        {hobby.description.map((desc, index) => (
+                          <li key={index} className="flex">
+                            <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+                            <span>
+                              <SafeHtml html={desc} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Custom Sections - Main column */}
           {customSections.map((section) => (

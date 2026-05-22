@@ -56,6 +56,14 @@ export interface Project {
   description?: string[];
 }
 
+export interface Hobby {
+  id: number;
+  name?: string;
+  where?: string;
+  years?: string;
+  description?: string[];
+}
+
 export interface AdditionalInfo {
   technicalSkills?: string[];
   languages?: string[];
@@ -124,6 +132,7 @@ export interface ResumeData {
   workExperience?: Experience[];
   education?: Education[];
   personalProjects?: Project[];
+  hobbies?: Hobby[];
   additional?: AdditionalInfo;
   // NEW: Section metadata and custom sections
   sectionMeta?: SectionMeta[];

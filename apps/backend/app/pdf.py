@@ -150,7 +150,7 @@ async def _render_with_browser(
     pdf_format: str,
     pdf_margins: dict,
 ) -> bytes:
-    page: Page = await browser.new_page()
+    page: Page = await browser.new_page(device_scale_factor=2)
     try:
         return await _render_page_to_pdf(page, url, selector, pdf_format, pdf_margins)
     finally:

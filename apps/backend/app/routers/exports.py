@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from pydantic import BaseModel
@@ -38,6 +38,7 @@ class ExportApplicationsRequest(BaseModel):
     remarks: dict[str, str] = {}
     photoUrl: str | None = None
     locale: str | None = None
+    save_only: bool = False
 
 
 _EXCEL_COLUMNS = [
@@ -226,6 +227,9 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
                 zf.write(path, path.relative_to(export_root))
     zip_bytes = zip_buffer.getvalue()
     (export_root.parent / f"applications_{timestamp}.zip").write_bytes(zip_bytes)
+
+    if request.save_only:
+        return JSONResponse({"saved": True, "timestamp": timestamp})
 
     filename = f"applications_{timestamp}.zip"
     return StreamingResponse(

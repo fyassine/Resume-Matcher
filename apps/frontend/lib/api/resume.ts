@@ -4,51 +4,6 @@ import { type TemplateSettings } from '@/lib/types/template-settings';
 import { type Locale } from '@/i18n/config';
 import { API_BASE, apiPost, apiPatch, apiDelete, apiFetch } from './client';
 
-// Matches backend schemas/models.py ResumeData
-interface ProcessedResume {
-  personalInfo?: {
-    name?: string;
-    title?: string | null;
-    email?: string;
-    phone?: string;
-    location?: string;
-    website?: string | null;
-    linkedin?: string | null;
-    github?: string | null;
-  };
-  summary?: string;
-  workExperience?: Array<{
-    id: number;
-    title?: string;
-    company?: string;
-    location?: string | null;
-    years?: string;
-    description?: string[];
-  }>;
-  education?: Array<{
-    id: number;
-    institution?: string;
-    degree?: string;
-    years?: string;
-    description?: string | null;
-  }>;
-  personalProjects?: Array<{
-    id: number;
-    name?: string;
-    role?: string;
-    years?: string;
-    github?: string | null;
-    website?: string | null;
-    description?: string[];
-  }>;
-  additional?: {
-    technicalSkills?: string[];
-    languages?: string[];
-    certificationsTraining?: string[];
-    awards?: string[];
-  };
-}
-
 interface ResumeResponse {
   request_id: string;
   data: {
@@ -60,11 +15,12 @@ interface ResumeResponse {
       created_at: string;
       processing_status: 'pending' | 'processing' | 'ready' | 'failed';
     };
-    processed_resume: ProcessedResume | null;
+    processed_resume: ResumeData | null;
     cover_letter?: string | null;
     outreach_message?: string | null;
-    parent_id?: string | null; // For determining if resume is tailored
+    parent_id?: string | null;
     title?: string | null;
+    is_master?: boolean;
   };
 }
 
@@ -226,17 +182,14 @@ export async function fetchResumeList(includeMaster = false): Promise<ResumeList
   return payload.data;
 }
 
-export async function updateResume(
-  resumeId: string,
-  resumeData: ProcessedResume
-): Promise<ResumeResponse['data']> {
+export async function updateResume(resumeId: string, resumeData: ResumeData): Promise<ResumeData> {
   const res = await apiPatch(`/resumes/${encodeURIComponent(resumeId)}`, resumeData);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to update resume (status ${res.status}): ${text}`);
   }
   const payload = (await res.json()) as ResumeResponse;
-  return payload.data;
+  return (payload.data.processed_resume ?? resumeData) as ResumeData;
 }
 
 export function getResumePdfUrl(
@@ -351,14 +304,21 @@ export interface ExportApplicationsRequest {
   remarks?: Record<string, string>;
   photoUrl?: string;
   locale?: Locale;
+  save_only?: boolean;
 }
 
-/** Triggers a server-side export of all tailored resumes as a ZIP (XLSX + PDFs). */
-export async function exportApplications(body: ExportApplicationsRequest): Promise<Blob> {
+/** Triggers a server-side export of all tailored resumes as a ZIP (XLSX + PDFs).
+ *  When save_only is true the ZIP is written to disk silently and null is returned.
+ *  When save_only is false (default) the ZIP blob is returned for browser download. */
+export async function exportApplications(body: ExportApplicationsRequest): Promise<Blob | null> {
   const res = await apiPost('/resumes/export', body, 240_000);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to export applications (status ${res.status}): ${text}`);
+  }
+  if (body.save_only) {
+    await res.json();
+    return null;
   }
   return await res.blob();
 }

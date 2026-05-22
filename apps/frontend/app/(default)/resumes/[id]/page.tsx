@@ -4,7 +4,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import Resume, { ResumeData } from '@/components/dashboard/resume-component';
+import { type ResumeData } from '@/components/dashboard/resume-component';
+import { PaginatedPreview } from '@/components/preview';
+import { DEFAULT_TEMPLATE_SETTINGS, type TemplateSettings } from '@/lib/types/template-settings';
 import {
   fetchResume,
   downloadResumePdf,
@@ -43,11 +45,22 @@ export default function ResumeViewerPage() {
   const [resumeTitle, setResumeTitle] = useState<string | null>(null);
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
 
+  const [templateSettings, setTemplateSettings] =
+    useState<TemplateSettings>(DEFAULT_TEMPLATE_SETTINGS);
+
   const resumeId = params?.id as string;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setProfilePhoto(localStorage.getItem('profile_photo'));
+    const saved = localStorage.getItem('resume_builder_settings');
+    if (saved) {
+      try {
+        setTemplateSettings(JSON.parse(saved) as TemplateSettings);
+      } catch {
+        // ignore corrupt entry, use defaults
+      }
+    }
   }, []);
 
   const resumeWithPhoto = useMemo(() => {
@@ -333,46 +346,21 @@ export default function ResumeViewerPage() {
               <Download className="w-4 h-4" />
               {isDownloading ? t('common.generating') : t('resumeViewer.downloadResume')}
             </Button>
+            <Button variant="destructive" size="sm" onClick={() => setShowDeleteDialog(true)}>
+              {isMasterResume
+                ? t('confirmations.deleteMasterResumeTitle')
+                : t('dashboard.deleteResume')}
+            </Button>
           </div>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto py-8 px-4 md:px-8">
-        {/* Resume Viewer */}
-        <div className="flex justify-center pb-4">
-          <div className="resume-print w-full max-w-[250mm] shadow-sw-lg border-2 border-black bg-white">
-            <Resume
-              resumeData={localizedResumeData || resumeWithPhoto || resumeData}
-              additionalSectionLabels={{
-                technicalSkills: t('resume.additionalLabels.technicalSkills'),
-                languages: t('resume.additionalLabels.languages'),
-                certifications: t('resume.additionalLabels.certifications'),
-                awards: t('resume.additionalLabels.awards'),
-              }}
-              sectionHeadings={{
-                summary: t('resume.sections.summary'),
-                experience: t('resume.sections.experience'),
-                education: t('resume.sections.education'),
-                projects: t('resume.sections.projects'),
-                certifications: t('resume.sections.certifications'),
-                skills: t('resume.sections.skillsOnly'),
-                languages: t('resume.sections.languages'),
-                awards: t('resume.sections.awards'),
-                links: t('resume.sections.links'),
-              }}
-              fallbackLabels={{ name: t('resume.defaults.name') }}
-            />
-          </div>
-        </div>
-
-        <div className="flex justify-end pt-4 no-print">
-          <Button variant="destructive" onClick={() => setShowDeleteDialog(true)}>
-            {isMasterResume
-              ? t('confirmations.deleteMasterResumeTitle')
-              : t('dashboard.deleteResume')}
-          </Button>
-        </div>
-      </div>
+      <PaginatedPreview
+        resumeData={localizedResumeData || resumeWithPhoto || resumeData}
+        settings={templateSettings}
+        initialZoom={1.25}
+        showMarginToggle={false}
+      />
 
       <ConfirmDialog
         open={showDeleteDialog}

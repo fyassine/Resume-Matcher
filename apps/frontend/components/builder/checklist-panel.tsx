@@ -28,6 +28,48 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'reading-tone',
+    emoji: '📝',
+    title: 'Reading the Tone of the Job Posting',
+    description: 'The language of a posting reveals internal culture before you speak to anyone.',
+    items: [
+      'Read the job posting twice — first for content, second for tone',
+      'Note whether the language feels human or robotic/corporate',
+      'Flag any red-flag phrases (e.g. "fast-paced," "wear many hats," "must thrive under pressure" without context)',
+      'Check if growth, mentorship, or team culture are mentioned at all',
+      'Assess clarity: are responsibilities and expectations well-defined?',
+    ],
+  },
+  {
+    id: 'linkedin-social',
+    emoji: '🔗',
+    title: 'Checking LinkedIn & Social Media',
+    description:
+      'Candidates are increasingly "screening" companies the way companies screen them. Authentic company presence (or the lack of it) tells a story.',
+    items: [
+      "Visit the company's LinkedIn page and scroll through recent posts",
+      'Check if leadership (CEO, managers, team leads) posts authentically about the team and culture',
+      'Search for current or past employees posting about their experience there',
+      'Cross-check: does what they post publicly match the tone of the job listing?',
+      'Check Glassdoor or Kununu (common in Germany/Europe) for employee reviews',
+      'Look at their Instagram, Twitter/X, or any other active social channels for culture content',
+    ],
+  },
+  {
+    id: 'finding-recruiter',
+    emoji: '🎯',
+    title: 'Finding the Recruiter Who Posted the Job',
+    description:
+      'When a recruiter posts a job directly on their personal LinkedIn profile, you gain a direct line of communication and context.',
+    items: [
+      'Search LinkedIn for the job title + company name to find if a recruiter posted it personally',
+      "Visit the recruiter's profile — read their recent posts and activity",
+      'Check the comments section of their job post for hidden context clues',
+      "Send a short, personalized connection message or DM (mention the specific role, one genuine reason you're interested, and keep it under 3 sentences)",
+      'Note their name for follow-up after applying',
+    ],
+  },
+  {
     id: 'header-contact',
     emoji: '🏷️',
     title: 'Header & Contact Info',
@@ -91,7 +133,11 @@ const SECTIONS: Section[] = [
   },
 ];
 
-export const ChecklistPanel: React.FC = () => {
+interface ChecklistPanelProps {
+  onAllComplete?: (allDone: boolean) => void;
+}
+
+export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({ onAllComplete }) => {
   const [currentStep, setCurrentStep] = useState(0);
   const [completed, setCompleted] = useState<Set<string>>(new Set());
 
@@ -107,6 +153,7 @@ export const ChecklistPanel: React.FC = () => {
       const next = new Set(prev);
       if (next.has(section.id)) next.delete(section.id);
       else next.add(section.id);
+      onAllComplete?.(next.size === SECTIONS.length);
       return next;
     });
   };
@@ -196,7 +243,12 @@ export const ChecklistPanel: React.FC = () => {
               {currentStep + 1} / {total}
             </span>
             {isLast ? (
-              <Button variant="success" size="sm" onClick={toggleComplete} disabled={isCompleted}>
+              <Button
+                variant="success"
+                size="sm"
+                onClick={toggleComplete}
+                disabled={completed.size < total}
+              >
                 <Check className="w-4 h-4" />
                 Finish
               </Button>

@@ -59,6 +59,7 @@ type TabId = 'checklist' | 'resume' | 'cover-letter' | 'outreach' | 'jd-match' |
 
 const STORAGE_KEY = 'resume_builder_draft';
 const SETTINGS_STORAGE_KEY = 'resume_builder_settings';
+const MASTER_SETTINGS_KEY = 'master_resume_settings';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -144,6 +145,7 @@ const ResumeBuilderContent = () => {
   // Remarks (client-side only)
   const [remarks, setRemarks] = useState('');
   const [remarksEnabled, setRemarksEnabled] = useState(false);
+  const [checklistDone, setChecklistDone] = useState(false);
 
   // Auto-export-on-save state
   const [isExporting, setIsExporting] = useState(false);
@@ -167,6 +169,8 @@ const ResumeBuilderContent = () => {
   // JD comparison state
   const [jobDescription, setJobDescription] = useState<string | null>(null);
   const [jobKeywords, setJobKeywords] = useState<JobKeywordsResponse | null>(null);
+  const [jdMatchRefreshKey, setJdMatchRefreshKey] = useState(0);
+  const [isMasterResume, setIsMasterResume] = useState(false);
 
   // AI Regenerate wizard
   const regenerateWizard = useRegenerateWizard({
@@ -287,6 +291,20 @@ const ResumeBuilderContent = () => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(templateSettings));
   }, [templateSettings]);
 
+  // When viewing the master resume, keep master_resume_settings in sync
+  useEffect(() => {
+    if (isMasterResume) {
+      localStorage.setItem(MASTER_SETTINGS_KEY, JSON.stringify(templateSettings));
+    }
+  }, [isMasterResume, templateSettings]);
+
+  // Increment refresh key each time the JD Match tab becomes active
+  useEffect(() => {
+    if (activeTab === 'jd-match') {
+      setJdMatchRefreshKey((k) => k + 1);
+    }
+  }, [activeTab]);
+
   // Load remarks from localStorage (per resume)
   useEffect(() => {
     if (!resumeId) return;
@@ -314,6 +332,7 @@ const ResumeBuilderContent = () => {
   // Compute remarks accent: red when there's actual content; green otherwise
   const remarksAccent: 'red' | 'green' =
     remarksEnabled && remarks.trim().length > 0 ? 'red' : 'green';
+  const checklistAccent: 'green' | undefined = checklistDone ? 'green' : undefined;
 
   // Warn user before leaving with unsaved changes
   useEffect(() => {
@@ -337,6 +356,7 @@ const ResumeBuilderContent = () => {
           const data = await fetchResume(resumeId);
           // Track if this is a tailored resume (has parent_id)
           setIsTailoredResume(Boolean(data.parent_id));
+          setIsMasterResume(Boolean(data.is_master));
           // Store resume title for downloads
           setResumeTitle(data.title ?? null);
           // Load cover letter and outreach message if available
@@ -453,6 +473,23 @@ const ResumeBuilderContent = () => {
     setTemplateSettings(newSettings);
   }, []);
 
+  const handleApplyMasterSettings = useCallback(() => {
+    const stored = localStorage.getItem(MASTER_SETTINGS_KEY);
+    if (!stored) return;
+    try {
+      const parsed = JSON.parse(stored) as Partial<TemplateSettings>;
+      setTemplateSettings({
+        ...DEFAULT_TEMPLATE_SETTINGS,
+        ...parsed,
+        margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...(parsed.margins ?? {}) },
+        spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...(parsed.spacing ?? {}) },
+        fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...(parsed.fontSize ?? {}) },
+      });
+    } catch {
+      // ignore corrupt data
+    }
+  }, []);
+
   const triggerExport = useCallback(async () => {
     if (isExporting) return;
     try {
@@ -479,13 +516,12 @@ const ResumeBuilderContent = () => {
         typeof window !== 'undefined'
           ? (localStorage.getItem('profile_photo') ?? undefined)
           : undefined;
-      const blob = await exportApplications({
+      await exportApplications({
         remarks: remarksMap,
         photoUrl: profilePhoto,
         locale: uiLanguage,
+        save_only: true,
       });
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
-      downloadBlobAsFile(blob, `applications_${ts}.zip`);
     } catch (err) {
       // Non-blocking: the save already succeeded
       console.warn('Auto-export failed:', err);
@@ -501,8 +537,7 @@ const ResumeBuilderContent = () => {
     }
     try {
       setIsSaving(true);
-      const updated = await updateResume(resumeId, resumeData);
-      const nextData = (updated.processed_resume || resumeData) as ResumeData;
+      const nextData = await updateResume(resumeId, resumeData);
       setResumeData(nextData);
       setLastSavedData(nextData);
       setHasUnsavedChanges(false);
@@ -905,7 +940,12 @@ const ResumeBuilderContent = () => {
               {/* Resume Editor */}
               {activeTab === 'resume' && (
                 <>
-                  <FormattingControls settings={templateSettings} onChange={handleSettingsChange} />
+                  <FormattingControls
+                    settings={templateSettings}
+                    onChange={handleSettingsChange}
+                    isMasterResume={isMasterResume}
+                    onApplyMasterSettings={handleApplyMasterSettings}
+                  />
                   <ResumeForm
                     resumeData={resumeData}
                     onUpdate={handleUpdate}
@@ -1001,15 +1041,47 @@ const ResumeBuilderContent = () => {
 
               {/* Checklist info panel */}
               {activeTab === 'checklist' && (
-                <div className="border-2 border-black bg-white p-4">
-                  <h3 className="font-mono text-sm font-bold uppercase mb-2">How to use</h3>
-                  <p className="text-sm text-ink-soft leading-relaxed">
-                    Work through the checklist in the preview panel step by step. Each step focuses
-                    on a single aspect of tailoring your resume. Use the Previous and Next buttons
-                    to move between steps, and mark each step complete once you&apos;ve addressed
-                    its points.
-                  </p>
-                </div>
+                <>
+                  <div className="border-2 border-black bg-white p-4">
+                    <h3 className="font-mono text-sm font-bold uppercase mb-2">How to use</h3>
+                    <p className="text-sm text-ink-soft leading-relaxed">
+                      Work through the checklist in the preview panel step by step. Each step
+                      focuses on a single aspect of tailoring your resume. Use the Previous and Next
+                      buttons to move between steps, and mark each step complete once you&apos;ve
+                      addressed its points.
+                    </p>
+                  </div>
+                  <div className="border-2 border-red-600 bg-white p-4">
+                    <div className="flex items-start gap-2 mb-2">
+                      <h3 className="font-mono text-sm font-bold uppercase text-red-600">
+                        Research: People, Culture & Outreach
+                      </h3>
+                    </div>
+                    <p className="text-sm text-ink-soft leading-relaxed mb-2">
+                      Before you apply, treat the company like a product you&apos;re about to invest
+                      months — or years — of your life in. The job posting, the company&apos;s
+                      social media presence, and the recruiter&apos;s own profile are three free
+                      intelligence sources most applicants ignore. Reading between the lines here
+                      helps you:
+                    </p>
+                    <ul className="space-y-1">
+                      {[
+                        'Decide if it’s worth applying at all',
+                        'Tailor your application to resonate',
+                        'Get your name in front of the right person before the pile of CVs grows',
+                      ].map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-3">
+                          <span className="font-mono text-xs text-steel-grey mt-0.5 flex-shrink-0">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="font-mono text-sm text-ink-soft leading-relaxed">
+                            {item}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
               )}
 
               {/* Remarks editor */}
@@ -1073,7 +1145,7 @@ const ResumeBuilderContent = () => {
             <div className="px-6 pt-3 shrink-0 bg-secondary">
               <RetroTabs
                 tabs={[
-                  { id: 'checklist', label: 'Checklist' },
+                  { id: 'checklist', label: 'Checklist', accent: checklistAccent },
                   { id: 'resume', label: t('builder.previewTabs.resume') },
                   {
                     id: 'cover-letter',
@@ -1102,7 +1174,7 @@ const ResumeBuilderContent = () => {
               {/* Checklist */}
               {activeTab === 'checklist' && (
                 <div className="p-6">
-                  <ChecklistPanel />
+                  <ChecklistPanel onAllComplete={setChecklistDone} />
                 </div>
               )}
 
@@ -1111,6 +1183,7 @@ const ResumeBuilderContent = () => {
                 <PaginatedPreview
                   resumeData={localizedResumeDataForPreview}
                   settings={templateSettings}
+                  initialZoom={1.05}
                 />
               )}
 
@@ -1151,6 +1224,7 @@ const ResumeBuilderContent = () => {
               {/* JD Match Comparison */}
               {activeTab === 'jd-match' && jobDescription && (
                 <JDComparisonView
+                  key={jdMatchRefreshKey}
                   jobDescription={jobDescription}
                   resumeData={resumeData}
                   jobKeywords={jobKeywords}

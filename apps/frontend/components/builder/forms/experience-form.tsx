@@ -5,7 +5,6 @@ import dynamic from 'next/dynamic';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-
 // Lazy-load TipTap-based editor — keeps it out of the initial bundle.
 // Loads only when an experience entry is actually being edited.
 const RichTextEditor = dynamic(

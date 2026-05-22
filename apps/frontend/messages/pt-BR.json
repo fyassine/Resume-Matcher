@@ -351,6 +351,20 @@
           "website": "https://projeto-demo.com",
           "description": "Detalhe do projeto..."
         }
+      },
+      "hobbies": {
+        "addHobby": "Adicionar Hobby",
+        "addFirstHobby": "Adicionar Primeiro Hobby",
+        "fields": {
+          "name": "Nome do Hobby",
+          "where": "Onde"
+        },
+        "placeholders": {
+          "name": "Fotografia",
+          "where": "Clube / Cidade / Organização",
+          "years": "Jan 2020 - Presente",
+          "description": "O que você fez ou aprendeu..."
+        }
       }
     },
     "formatting": {
@@ -768,6 +782,7 @@
       "skills": "Habilidades e Prêmios",
       "certifications": "Treinamentos e Certificações",
       "skillsOnly": "Habilidades",
+      "hobbies": "Hobbies",
       "languages": "Idiomas",
       "awards": "Prêmios",
       "links": "Links"

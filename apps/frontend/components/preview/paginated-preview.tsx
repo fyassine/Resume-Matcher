@@ -13,6 +13,8 @@ import { useTranslations } from '@/lib/i18n';
 interface PaginatedPreviewProps {
   resumeData: ResumeData;
   settings: TemplateSettings;
+  initialZoom?: number;
+  showMarginToggle?: boolean;
 }
 
 const MIN_ZOOM = 0.4;
@@ -23,11 +25,16 @@ const ZOOM_STEP = 0.1;
  * PaginatedPreview shows a WYSIWYG preview of the resume with actual page dimensions,
  * margin guides, and automatic pagination.
  */
-export function PaginatedPreview({ resumeData, settings }: PaginatedPreviewProps) {
+export function PaginatedPreview({
+  resumeData,
+  settings,
+  initialZoom = 1.0,
+  showMarginToggle = true,
+}: PaginatedPreviewProps) {
   const { t } = useTranslations();
   const measurementRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState(0.6);
+  const [zoom, setZoom] = useState(initialZoom);
   const [showMargins, setShowMargins] = useState(false);
   const [autoZoom, setAutoZoom] = useState(true);
   const resumeSettings: TemplateSettings = {
@@ -78,8 +85,8 @@ export function PaginatedPreview({ resumeData, settings }: PaginatedPreviewProps
     const containerWidth = containerRef.current.clientWidth - 48; // Padding
     const pageWidthPx = mmToPx(PAGE_DIMENSIONS[settings.pageSize].width);
     const optimalZoom = Math.min(containerWidth / pageWidthPx, MAX_ZOOM);
-    setZoom(Math.max(MIN_ZOOM, Math.min(optimalZoom, 0.75))); // Cap at 75% for usability
-  }, [settings.pageSize, autoZoom]);
+    setZoom(Math.max(MIN_ZOOM, Math.min(optimalZoom, initialZoom)));
+  }, [settings.pageSize, autoZoom, initialZoom]);
 
   // Auto-zoom on mount and when page size changes
   useEffect(() => {
@@ -137,18 +144,20 @@ export function PaginatedPreview({ resumeData, settings }: PaginatedPreviewProps
             <ZoomIn className="w-4 h-4" />
           </Button>
 
-          <div className="w-px h-5 bg-steel-grey mx-2" />
+          {showMarginToggle && <div className="w-px h-5 bg-steel-grey mx-2" />}
 
           {/* Margin toggle */}
-          <Button
-            variant={showMargins ? 'secondary' : 'ghost'}
-            size="sm"
-            onClick={toggleMargins}
-            className="h-8 gap-1.5"
-          >
-            {showMargins ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-            <span className="font-mono text-xs uppercase">{t('preview.margins')}</span>
-          </Button>
+          {showMarginToggle && (
+            <Button
+              variant={showMargins ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={toggleMargins}
+              className="h-8 gap-1.5"
+            >
+              {showMargins ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+              <span className="font-mono text-xs uppercase">{t('preview.margins')}</span>
+            </Button>
+          )}
         </div>
 
         {/* Page count */}

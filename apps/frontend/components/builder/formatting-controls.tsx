@@ -29,6 +29,8 @@ import { useTranslations } from '@/lib/i18n';
 interface FormattingControlsProps {
   settings: TemplateSettings;
   onChange: (settings: TemplateSettings) => void;
+  isMasterResume?: boolean;
+  onApplyMasterSettings?: () => void;
 }
 
 /**
@@ -44,7 +46,12 @@ interface FormattingControlsProps {
  *
  * Swiss design: Square buttons, monospace labels, high contrast
  */
-export const FormattingControls: React.FC<FormattingControlsProps> = ({ settings, onChange }) => {
+export const FormattingControls: React.FC<FormattingControlsProps> = ({
+  settings,
+  onChange,
+  isMasterResume,
+  onApplyMasterSettings,
+}) => {
   const { t } = useTranslations();
   const [isExpanded, setIsExpanded] = useState(true);
   const compactMultiplier = settings.compactMode ? COMPACT_MULTIPLIER : 1;
@@ -491,6 +498,19 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({ settings
               <RotateCcw className="w-3 h-3" />
               {t('builder.formatting.resetDefaults')}
             </Button>
+            {!isMasterResume &&
+              onApplyMasterSettings &&
+              typeof window !== 'undefined' &&
+              localStorage.getItem('master_resume_settings') && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onApplyMasterSettings}
+                  className="w-full"
+                >
+                  Use Master Settings
+                </Button>
+              )}
           </div>
         </div>
       )}
