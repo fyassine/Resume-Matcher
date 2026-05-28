@@ -35,6 +35,8 @@ export interface Experience {
   company?: string;
   location?: string;
   years?: string;
+  github?: string;
+  website?: string;
   description?: string[];
 }
 

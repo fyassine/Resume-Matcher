@@ -133,8 +133,50 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
                   <div
                     className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
                   >
-                    <h4 className={baseStyles['resume-item-title']}>{exp.title}</h4>
-                    <span className={`${baseStyles['resume-date']} ml-4`}>
+                    <div className="flex items-start gap-2 min-w-0">
+                      <h4 className={`${baseStyles['resume-item-title']} min-w-0`}>{exp.title}</h4>
+                      {(exp.github || exp.website) && (
+                        <span className="flex gap-1.5 shrink-0">
+                          {exp.github && (
+                            <a
+                              href={
+                                exp.github.startsWith('http')
+                                  ? exp.github
+                                  : `https://${exp.github}`
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={baseStyles['resume-link-pill']}
+                            >
+                              <Github size={10} />
+                              {exp.github
+                                .replace(/^https?:\/\//, '')
+                                .replace(/^www\./, '')
+                                .replace(/\/$/, '')}
+                            </a>
+                          )}
+                          {exp.website && (
+                            <a
+                              href={
+                                exp.website.startsWith('http')
+                                  ? exp.website
+                                  : `https://${exp.website}`
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={baseStyles['resume-link-pill']}
+                            >
+                              <ExternalLink size={10} />
+                              {exp.website
+                                .replace(/^https?:\/\//, '')
+                                .replace(/^www\./, '')
+                                .replace(/\/$/, '')}
+                            </a>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <span className={`${baseStyles['resume-date']} ml-4 shrink-0`}>
                       {formatDateRange(exp.years)}
                     </span>
                   </div>
