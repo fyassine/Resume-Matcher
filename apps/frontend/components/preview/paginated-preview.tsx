@@ -173,8 +173,12 @@ export function PaginatedPreview({
         </div>
       </div>
 
-      {/* Scrollable preview area */}
-      <div ref={containerRef} className="flex-1 overflow-auto bg-[#D5D5D0] p-6">
+      {/* Scrollable preview area. The data-theme="light" scope forces every
+          CSS-var-backed class inside the resume preview (page paper, ink,
+          borders) to resolve to the light palette regardless of the app's
+          current theme — the preview mirrors the printed PDF, which is
+          always black ink on cream paper. */}
+      <div ref={containerRef} data-theme="light" className="flex-1 overflow-auto bg-[#D5D5D0] p-6">
         {/* Hidden measurement container - renders content at actual size */}
         <div
           ref={measurementRef}

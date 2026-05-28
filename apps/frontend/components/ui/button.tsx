@@ -123,7 +123,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       // OUTLINE - Canvas background with black border
       // Use for: Cancel, Back, Secondary actions, Navigation
       outline: cn(
-        'bg-background text-black',
+        'bg-background text-foreground',
         'border border-black',
         'shadow-sw-sm',
         'hover:bg-secondary',
@@ -134,10 +134,10 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       // SECONDARY - Panel Grey (#E5E5E0)
       // Use for: Less prominent actions, Toolbar buttons
       secondary: cn(
-        'bg-secondary text-black',
+        'bg-secondary text-secondary-foreground',
         'border border-black',
         'shadow-sw-sm',
-        'hover:bg-[#D8D8D2]',
+        'hover:bg-accent',
         'hover:translate-y-[1px] hover:translate-x-[1px] hover:shadow-none',
         'active:translate-y-[2px] active:translate-x-[2px]'
       ),
@@ -145,7 +145,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       // GHOST - No background, minimal styling
       // Use for: Icon buttons, Subtle navigation, Toolbars
       ghost: cn(
-        'bg-transparent text-black',
+        'bg-transparent text-foreground',
         'border-none shadow-none',
         'hover:bg-paper-tint',
         'active:bg-paper-tint'
@@ -154,7 +154,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       // LINK - Text only with underline
       // Use for: Inline links, Text navigation
       link: cn(
-        'bg-transparent text-blue-700',
+        'bg-transparent text-primary',
         'border-none shadow-none',
         'underline-offset-4 hover:underline',
         'p-0 h-auto'

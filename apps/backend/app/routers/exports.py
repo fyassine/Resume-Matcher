@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from app.config import settings
 from app.database import db
 from app.pdf import PDFRenderError, render_resume_pdf
+from app.photo_store import temp_photos
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +106,7 @@ def _build_print_url(
     kind: str,
     resume_id: str,
     page_size: str,
-    photo_url: str | None,
+    photo_uuid: str | None,
     locale: str | None,
 ) -> str:
     """Build the frontend print URL the headless browser will render.
@@ -118,8 +119,9 @@ def _build_print_url(
         params.append(f"lang={locale}")
     if kind == "resume":
         params.append("template=swiss-single")
-        if photo_url:
-            params.append(f"photoUrl={quote(photo_url, safe='')}")
+        if photo_uuid:
+            photo_ref = f"http://127.0.0.1:{settings.port}/api/v1/resumes/tmp-photo/{photo_uuid}"
+            params.append(f"photoUrl={quote(photo_ref, safe='')}")
         return f"{settings.frontend_base_url}/print/resumes/{resume_id}?{'&'.join(params)}"
     return f"{settings.frontend_base_url}/print/cover-letter/{resume_id}?{'&'.join(params)}"
 
@@ -166,6 +168,14 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
 
     page_size = "A4"
 
+    # Store photo in temp_photos once; all resume PDFs share the same UUID so
+    # we don't re-encode on every iteration. Cleaned up after the loop.
+    photo_uuid: str | None = None
+    if request.photoUrl:
+        from uuid import uuid4
+        photo_uuid = str(uuid4())
+        temp_photos[photo_uuid] = request.photoUrl
+
     # Render each PDF + write an XLSX row
     for resume in resumes:
         personal_info: dict[str, Any] = (resume.get("processed_data") or {}).get("personalInfo") or {}
@@ -179,7 +189,7 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
 
         # Render the resume PDF
         resume_url = _build_print_url(
-            "resume", resume_id, page_size, request.photoUrl, request.locale
+            "resume", resume_id, page_size, photo_uuid, request.locale
         )
         pdf_bytes = await _render_pdf_safe(resume_url, page_size, ".resume-print")
         if pdf_bytes:
@@ -210,6 +220,9 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
                 request.remarks.get(resume_id, ""),
             ]
         )
+
+    if photo_uuid:
+        temp_photos.pop(photo_uuid, None)
 
     # Reasonable column widths
     column_widths = [36, 24, 14, 22, 48, 48, 60]

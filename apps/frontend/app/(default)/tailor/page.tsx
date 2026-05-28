@@ -21,6 +21,9 @@ import { Loader2, ArrowLeft, AlertTriangle, Settings } from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 import { DiffPreviewModal } from '@/components/tailor/diff-preview-modal';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ChecklistPanel } from '@/components/builder/checklist-panel';
+import { PRE_TAILOR_SECTIONS, PRE_TAILOR_SECTION_IDS } from '@/lib/builder/checklist-sections';
+import { checklistKey, tailorChecklistKey } from '@/lib/builder/storage-keys';
 
 export default function TailorPage() {
   const { t } = useTranslations();
@@ -43,6 +46,9 @@ export default function TailorPage() {
   const [showMissingDiffDialog, setShowMissingDiffDialog] = useState(false);
   const [missingDiffResult, setMissingDiffResult] = useState<ImprovedResult | null>(null);
   const [missingDiffError, setMissingDiffError] = useState<string | null>(null);
+
+  // Pre-tailor research checklist gate
+  const [preTailorReady, setPreTailorReady] = useState(false);
 
   // Elapsed timer for long operations
   const [elapsed, setElapsed] = useState(0);
@@ -156,6 +162,17 @@ export default function TailorPage() {
 
     const newResumeId = confirmed?.data?.resume_id;
     if (newResumeId) {
+      // Seed the new resume's builder checklist with the four pre-tailor
+      // research steps the user just completed, so the builder opens at
+      // step 5 with 1–4 already ticked.
+      try {
+        window.localStorage.setItem(
+          checklistKey(newResumeId),
+          JSON.stringify(Array.from(PRE_TAILOR_SECTION_IDS))
+        );
+      } catch {
+        // Quota / privacy mode — non-blocking
+      }
       router.push(`/resumes/${newResumeId}`);
     } else {
       router.push('/builder');
@@ -330,8 +347,8 @@ export default function TailorPage() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#F6F5EE] flex flex-col items-center justify-center p-4 md:p-8 font-sans">
-      <div className="w-full max-w-4xl bg-white border border-black shadow-sw-lg p-8 md:p-12 lg:p-14 relative">
+    <div className="min-h-screen w-full bg-background flex flex-col items-center justify-center p-4 md:p-8 font-sans">
+      <div className="w-full max-w-5xl bg-card border border-black shadow-sw-lg p-8 md:p-12 lg:p-14 relative">
         {/* Back Button */}
         <Button variant="link" className="absolute top-4 left-4" onClick={() => router.back()}>
           <ArrowLeft className="w-4 h-4" />
@@ -342,7 +359,7 @@ export default function TailorPage() {
           <h1 className="font-serif text-4xl font-bold uppercase tracking-tight mb-2">
             {t('tailor.heroTitle')}
           </h1>
-          <p className="font-mono text-sm text-blue-700 font-bold uppercase">
+          <p className="font-mono text-sm text-primary font-bold uppercase">
             {'// '}
             {t('tailor.pasteJobDescriptionBelow')}
           </p>
@@ -350,19 +367,19 @@ export default function TailorPage() {
 
         {/* LLM Not Configured Warning */}
         {!statusLoading && !isLlmConfigured && (
-          <div className="mb-6 border-2 border-amber-500 bg-amber-50 p-4 shadow-sw-default">
+          <div className="mb-6 border-2 border-amber-500 bg-amber-50 dark:bg-amber-950 p-4 shadow-sw-default">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <p className="font-mono text-sm font-bold uppercase tracking-wider text-amber-800">
+                <p className="font-mono text-sm font-bold uppercase tracking-wider text-amber-800 dark:text-amber-200">
                   {t('tailor.setupRequiredTitle')}
                 </p>
-                <p className="font-mono text-xs text-amber-700 mt-1">
+                <p className="font-mono text-xs text-amber-700 dark:text-amber-300 mt-1">
                   {t('tailor.noApiKeyMessage')}
                 </p>
                 <Link
                   href="/settings"
-                  className="inline-flex items-center gap-2 mt-3 text-amber-700 hover:text-amber-900 transition-colors"
+                  className="inline-flex items-center gap-2 mt-3 text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-amber-100 transition-colors"
                 >
                   <Settings className="w-4 h-4" />
                   <span className="font-mono text-xs font-bold uppercase underline">
@@ -375,6 +392,24 @@ export default function TailorPage() {
         )}
 
         <div className="space-y-6">
+          {/* Pre-tailor research checklist — gates the job description input
+              until the user has read & researched the posting (steps 1–4). */}
+          {masterResumeId && (
+            <div className="space-y-3">
+              <p className="font-mono text-xs font-bold uppercase tracking-wider text-primary text-center">
+                {'// '}
+                {preTailorReady
+                  ? t('tailor.checklistGate.unlocked')
+                  : t('tailor.checklistGate.intro')}
+              </p>
+              <ChecklistPanel
+                sections={PRE_TAILOR_SECTIONS}
+                storageKey={tailorChecklistKey(masterResumeId)}
+                onAllComplete={setPreTailorReady}
+              />
+            </div>
+          )}
+
           <Dropdown
             options={
               promptOptions.length > 0
@@ -408,25 +443,32 @@ export default function TailorPage() {
             }}
             label={t('tailor.promptLabel')}
             description={t('tailor.promptDescription')}
-            disabled={isLoading || promptLoading}
+            disabled={isLoading || promptLoading || !preTailorReady}
           />
 
           <div className="relative">
             <Textarea
               placeholder={t('tailor.jobDescriptionPlaceholder')}
-              className="min-h-[300px] font-mono text-sm bg-background border-2 border-black focus:ring-0 focus:border-blue-700 resize-none p-4 rounded-none"
+              className="min-h-[300px] font-mono text-sm bg-background border-2 border-black focus:ring-0 focus:border-blue-700 resize-none p-4 rounded-none disabled:opacity-60 disabled:cursor-not-allowed"
               value={jobDescription}
               onChange={(e) => setJobDescription(e.target.value)}
               onKeyDown={handleTextareaKeyDown}
-              disabled={isLoading}
+              disabled={isLoading || !preTailorReady}
             />
             <div className="absolute bottom-2 right-2 text-xs font-mono text-steel-grey pointer-events-none">
               {t('tailor.charactersCount', { count: jobDescription.length })}
             </div>
+            {!preTailorReady && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <span className="font-mono text-xs font-bold uppercase tracking-wider text-steel-grey bg-card border border-black px-3 py-1 shadow-sw-sm">
+                  {t('tailor.checklistGate.locked')}
+                </span>
+              </div>
+            )}
           </div>
 
           {error && (
-            <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm font-mono flex items-center gap-2">
+            <div className="p-4 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm font-mono flex items-center gap-2">
               <span>!</span> {error}
             </div>
           )}
@@ -434,7 +476,13 @@ export default function TailorPage() {
           <Button
             size="lg"
             onClick={handleGenerate}
-            disabled={isLoading || statusLoading || !jobDescription.trim() || !isLlmConfigured}
+            disabled={
+              isLoading ||
+              statusLoading ||
+              !jobDescription.trim() ||
+              !isLlmConfigured ||
+              !preTailorReady
+            }
             className="w-full"
           >
             {isLoading ? (
@@ -452,6 +500,8 @@ export default function TailorPage() {
               </>
             ) : !isLlmConfigured ? (
               t('tailor.configureApiKeyFirst')
+            ) : !preTailorReady ? (
+              t('tailor.checklistGate.buttonLocked')
             ) : (
               t('tailor.generateTailored')
             )}

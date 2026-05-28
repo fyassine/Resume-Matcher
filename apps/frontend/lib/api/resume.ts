@@ -195,8 +195,7 @@ export async function updateResume(resumeId: string, resumeData: ResumeData): Pr
 export function getResumePdfUrl(
   resumeId: string,
   settings?: TemplateSettings,
-  locale?: Locale,
-  photoUrl?: string
+  locale?: Locale
 ): string {
   const normalizedId = normalizeResumeId(resumeId);
   const params = new URLSearchParams();
@@ -225,9 +224,6 @@ export function getResumePdfUrl(
   if (locale) {
     params.set('lang', locale);
   }
-  if (photoUrl) {
-    params.set('photoUrl', photoUrl);
-  }
 
   return `${API_BASE}/resumes/${encodeURIComponent(normalizedId)}/pdf?${params.toString()}`;
 }
@@ -238,8 +234,29 @@ export async function downloadResumePdf(
   locale?: Locale,
   photoUrl?: string
 ): Promise<Blob> {
-  const url = getResumePdfUrl(resumeId, settings, locale, photoUrl);
-  const res = await apiFetch(url);
+  const normalizedId = normalizeResumeId(resumeId);
+  const body: Record<string, unknown> = {
+    template: settings?.template ?? 'swiss-single',
+    page_size: settings?.pageSize ?? 'A4',
+    margin_top: settings?.margins.top ?? 10,
+    margin_bottom: settings?.margins.bottom ?? 10,
+    margin_left: settings?.margins.left ?? 10,
+    margin_right: settings?.margins.right ?? 10,
+    section_spacing: settings?.spacing.section ?? 3,
+    item_spacing: settings?.spacing.item ?? 2,
+    line_height: settings?.spacing.lineHeight ?? 3,
+    font_size: settings?.fontSize.base ?? 3,
+    header_scale: settings?.fontSize.headerScale ?? 3,
+    header_font: settings?.fontSize.headerFont ?? 'serif',
+    body_font: settings?.fontSize.bodyFont ?? 'sans-serif',
+    compact_mode: settings?.compactMode ?? false,
+    show_contact_icons: settings?.showContactIcons ?? false,
+    accent_color: settings?.accentColor ?? 'blue',
+  };
+  if (locale) body.lang = locale;
+  if (photoUrl) body.photo_url = photoUrl;
+
+  const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/pdf`, body);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to download resume (status ${res.status}): ${text}`);

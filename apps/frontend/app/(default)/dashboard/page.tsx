@@ -452,9 +452,9 @@ export default function DashboardPage() {
   const totalCards = 1 + filteredResumes.length + 1;
   const fillerCount = Math.max(0, (5 - (totalCards % 5)) % 5);
   const extraFillerCount = 5;
-  // Use Tailwind classes for fillers now that we have them in config or use specific hex if needed
-  // Using the hex values from before to maintain exact look, or we could map them to variants
-  const fillerPalette = ['bg-secondary', 'bg-[#D8D8D2]', 'bg-[#CFCFC7]', 'bg-[#E0E0D8]'];
+  // CSS-var-backed neutrals so filler tiles flip with the theme. The
+  // hex literals previously here didn't respect dark mode.
+  const fillerPalette = ['bg-secondary', 'bg-paper-tint', 'bg-muted', 'bg-accent'];
 
   return (
     <div className="space-y-6">
@@ -482,7 +482,7 @@ export default function DashboardPage() {
       )}
 
       {/* Profile Photo Upload */}
-      <div className="border-2 border-black bg-white p-4 shadow-sw-default flex items-start gap-6">
+      <div className="border-2 border-black bg-card p-4 shadow-sw-default flex items-start gap-6">
         <div className="flex flex-col items-center gap-2 flex-shrink-0">
           {profilePhoto ? (
             // eslint-disable-next-line @next/next/no-img-element

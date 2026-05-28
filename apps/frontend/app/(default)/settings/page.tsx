@@ -52,8 +52,12 @@ import {
   Globe,
   Trash2,
   AlertTriangle,
+  Sun,
+  Moon,
+  Monitor,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/context/language-context';
+import { useTheme, type ThemePreference } from '@/lib/context/theme-context';
 import { useTranslations } from '@/lib/i18n';
 import type { SupportedLanguage } from '@/lib/api/config';
 import type { Locale } from '@/i18n/config';
@@ -74,7 +78,7 @@ const PROVIDERS: LLMProvider[] = [
 const SEGMENTED_BUTTON_BASE =
   'border border-black font-mono transition-all duration-150 ease-out shadow-sw-sm hover:translate-y-[1px] hover:translate-x-[1px] hover:shadow-none disabled:cursor-not-allowed disabled:opacity-50';
 const SEGMENTED_BUTTON_ACTIVE = 'bg-blue-700 text-white border-black hover:bg-blue-800';
-const SEGMENTED_BUTTON_INACTIVE = 'bg-white text-black hover:bg-secondary';
+const SEGMENTED_BUTTON_INACTIVE = 'bg-card text-foreground hover:bg-secondary';
 
 const unwrapCodeBlock = (value?: string | null): string | null => {
   if (!value) return null;
@@ -166,6 +170,9 @@ export default function SettingsPage() {
     supportedLanguages,
     isLoading: languageLoading,
   } = useLanguage();
+
+  // Theme preference
+  const { theme, setTheme } = useTheme();
 
   // Translations
   const { t } = useTranslations();
@@ -576,7 +583,7 @@ export default function SettingsPage() {
     <div className="flex flex-col items-center justify-start p-6 md:p-12 min-h-screen overflow-y-auto">
       <div className="w-full max-w-4xl border border-black bg-background shadow-sw-lg">
         {/* Header */}
-        <div className="border-b border-black p-8 bg-white flex justify-between items-start">
+        <div className="border-b border-black p-8 bg-card flex justify-between items-start">
           <div>
             <h1 className="font-serif text-3xl font-bold tracking-tight uppercase">
               {t('settings.title')}
@@ -1154,6 +1161,45 @@ export default function SettingsPage() {
                   description={t('settings.promptSettings.description')}
                   disabled={promptConfigLoading}
                 />
+              </div>
+            </div>
+          </section>
+
+          {/* Appearance — Theme */}
+          <section className="space-y-6">
+            <div className="flex items-center gap-2 border-b border-black/10 pb-2">
+              <Sun className="w-4 h-4" />
+              <h2 className="font-mono text-sm font-bold uppercase tracking-wider">
+                {t('settings.appearance.title')}
+              </h2>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-soft mb-2">
+                  {t('settings.theme')}
+                </h3>
+                <p className="text-sm text-ink-soft mb-3">{t('settings.appearance.description')}</p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'light', label: t('settings.lightMode'), Icon: Sun },
+                    { id: 'dark', label: t('settings.darkMode'), Icon: Moon },
+                    { id: 'system', label: t('settings.systemMode'), Icon: Monitor },
+                  ] as Array<{ id: ThemePreference; label: string; Icon: typeof Sun }>
+                ).map(({ id, label, Icon }) => (
+                  <button
+                    key={`theme-${id}`}
+                    onClick={() => setTheme(id)}
+                    className={`flex items-center justify-center gap-2 px-4 py-3 text-sm ${SEGMENTED_BUTTON_BASE} ${theme === id ? SEGMENTED_BUTTON_ACTIVE : SEGMENTED_BUTTON_INACTIVE}`}
+                    aria-pressed={theme === id}
+                  >
+                    <Icon className="w-4 h-4" />
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
           </section>

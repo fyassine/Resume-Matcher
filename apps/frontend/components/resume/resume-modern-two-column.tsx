@@ -373,7 +373,7 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
                   {additional.certificationsTraining.map((cert, index) => (
                     <li key={index} className="flex">
                       <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
-                      <span>{cert}</span>
+                      <SafeHtml html={cert} />
                     </li>
                   ))}
                 </ul>
@@ -483,7 +483,7 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
                 <div className="flex flex-wrap gap-1">
                   {additional.technicalSkills.map((skill, index) => (
                     <span key={index} className={baseStyles['resume-skill-pill']}>
-                      {skill}
+                      <SafeHtml html={skill} />
                     </span>
                   ))}
                 </div>
@@ -500,7 +500,11 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
                 >
                   {headingFallbacks.languages}
                 </h3>
-                <p className={baseStyles['resume-text-xs']}>{additional.languages.join(' • ')}</p>
+                <SafeHtml
+                  html={additional.languages.join(' • ')}
+                  className={baseStyles['resume-text-xs']}
+                  as="p"
+                />
               </div>
             )}
 
@@ -515,7 +519,7 @@ export const ResumeModernTwoColumn: React.FC<ResumeModernTwoColumnProps> = ({
               <ul className={baseStyles['resume-list']}>
                 {additional.awards.map((award, index) => (
                   <li key={index} className={baseStyles['resume-text-xs']}>
-                    {award}
+                    <SafeHtml html={award} />
                   </li>
                 ))}
               </ul>

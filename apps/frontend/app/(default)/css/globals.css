@@ -3,6 +3,12 @@
 
 @source "../../../{app,components,hooks,lib,messages}/**/*.{js,ts,jsx,tsx,mdx}";
 
+/* Wire the `dark:` Tailwind variant to our data-theme="dark" attribute.
+   This lets future code use `dark:bg-foo` and have it activate when
+   ThemeProvider sets <html data-theme="dark"> (or any ancestor with the
+   attribute, for the resume preview light-island wrapper). */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
 @theme inline {
   /* No --radius-* tokens — Swiss style commits to rounded-none everywhere.
      Dead tokens removed. */
@@ -125,9 +131,98 @@
   --sidebar-ring: #1d4ed8;
 }
 
-/* Light theme only — Swiss/Brutalist works on the warm Canvas background.
-   The half-finished dark mode mapping was removed; .impeccable.md commits
-   to light only. */
+/* Dark theme — Inverted Swiss palette.
+   Activated by setting `data-theme="dark"` on <html>. The ThemeProvider
+   does this both at runtime (theme toggle) and via an inline pre-hydration
+   script in the root layout (to avoid first-paint flash).
+
+   The Swiss aesthetic is preserved: hard 1px black borders and the
+   `shadow-sw-*` solid black offset shadows stay unchanged — they read
+   like reverse-out plates on the dark canvas. Only the surface, ink,
+   and muted-neutral tokens flip. */
+:root[data-theme='dark'] {
+  /* Canvas inverts to near-black with a hint of warmth; Ink becomes the
+     cream that the light theme used as canvas. */
+  --background: #0f0f0c;
+  --foreground: #f0f0e8;
+
+  --card: #1a1a16;
+  --card-foreground: #f0f0e8;
+
+  --popover: #1a1a16;
+  --popover-foreground: #f0f0e8;
+
+  /* Hyper Blue lifted a notch for legibility on dark. */
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+
+  --secondary: #2a2a24;
+  --secondary-foreground: #f0f0e8;
+
+  --muted: #2a2a24;
+  /* Bumped from #9ca3af to slate-300 to hit WCAG AA (~7:1 on #1a1a16 card).
+     The lighter value preserves the "muted" intent without dropping below
+     contrast threshold for body text. */
+  --muted-foreground: #cbd5e1;
+
+  --accent: #2a2a24;
+  --accent-foreground: #f0f0e8;
+
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+
+  --border: #f0f0e8;
+  --input: #1a1a16;
+  --ring: #3b82f6;
+
+  --chart-1: #3b82f6;
+  --chart-2: #22c55e;
+  --chart-3: #fb923c;
+  --chart-4: #ef4444;
+  --chart-5: #f0f0e8;
+
+  --sidebar: #1a1a16;
+  --sidebar-foreground: #f0f0e8;
+  --sidebar-primary: #3b82f6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2a2a24;
+  --sidebar-accent-foreground: #f0f0e8;
+  --sidebar-border: #f0f0e8;
+  --sidebar-ring: #3b82f6;
+
+  /* Brand-tinted neutrals — flip the OKLCH lightness so the same semantic
+     names (paper-tint = lightest surface, ink-soft = primary text)
+     still mean what they mean visually, just on a dark canvas. */
+  --color-paper-tint: oklch(18% 0.005 264);
+  --color-steel-grey: oklch(58% 0.012 264);
+  --color-ink-soft: oklch(88% 0.018 264);
+
+  /* Hard offset shadows flip from black to cream — solid-black shadows
+     are invisible against the dark canvas. Keep the same offsets so the
+     brutalist "stacked plate" silhouette is preserved. */
+  --shadow-sw-xs: 1px 1px 0px 0px #f0f0e8;
+  --shadow-sw-sm: 2px 2px 0px 0px #f0f0e8;
+  --shadow-sw-default: 4px 4px 0px 0px #f0f0e8;
+  --shadow-sw-card: 6px 6px 0px 0px #f0f0e8;
+  --shadow-sw-lg: 8px 8px 0px 0px #f0f0e8;
+  --shadow-sw-xl: 12px 12px 0px 0px #f0f0e8;
+}
+
+/* Dark-mode safety net for components that hand-roll their colors with
+   literal Tailwind utilities (bg-white, text-black, border-black) instead
+   of CSS-var-backed ones. The high-traffic primitives are fixed properly
+   in their source files; this layer catches the long tail of one-off
+   page-level usages so we don't have to chase every file. Scoped under
+   :root[data-theme='dark'] so light mode is untouched. */
+:root[data-theme='dark'] .bg-white {
+  background-color: var(--card);
+}
+:root[data-theme='dark'] .text-black {
+  color: var(--foreground);
+}
+:root[data-theme='dark'] .border-black {
+  border-color: var(--border);
+}
 
 @layer base {
   * {

@@ -1,6 +1,7 @@
 """Resume management endpoints."""
 
 import asyncio
+import base64
 import copy
 import hashlib
 import json
@@ -13,6 +14,9 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel
+
+from app.photo_store import temp_photos
 
 from app.config_cache import get_content_language, load_config as _load_config
 from app.database import db
@@ -518,6 +522,30 @@ async def _generate_auxiliary_messages(
 
 
 router = APIRouter(prefix="/resumes", tags=["Resumes"])
+
+
+class PdfDownloadRequest(BaseModel):
+    """Settings for PDF generation passed via POST body to avoid URL length limits."""
+
+    template: str = "swiss-single"
+    page_size: str = "A4"
+    margin_top: int = 10
+    margin_bottom: int = 10
+    margin_left: int = 10
+    margin_right: int = 10
+    section_spacing: int = 3
+    item_spacing: int = 2
+    line_height: int = 3
+    font_size: int = 3
+    header_scale: int = 3
+    header_font: str = "serif"
+    body_font: str = "sans-serif"
+    compact_mode: bool = False
+    show_contact_icons: bool = False
+    accent_color: str = "blue"
+    lang: str | None = None
+    photo_url: str | None = None
+
 
 ALLOWED_TYPES = {
     "application/pdf",
@@ -1459,6 +1487,98 @@ async def update_resume_endpoint(
     )
 
 
+@router.get("/tmp-photo/{photo_uuid}")
+async def serve_temp_photo(photo_uuid: str) -> Response:
+    """Serve a temporarily stored profile photo by UUID.
+
+    The entry is NOT deleted here; the PDF endpoint's finally block removes it
+    so Playwright can re-fetch the same image if needed during rendering.
+    """
+    data_url = temp_photos.get(photo_uuid)
+    if not data_url:
+        raise HTTPException(status_code=404, detail="Photo not found or already served")
+    # Strip the data URL prefix (data:image/jpeg;base64,...)
+    if "," in data_url:
+        data_url = data_url.split(",", 1)[1]
+    try:
+        image_bytes = base64.b64decode(data_url)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid photo data")
+    return Response(content=image_bytes, media_type="image/jpeg")
+
+
+def _store_temp_photo(photo_url: str) -> str:
+    """Store a base64 photo URL in temp_photos and return the serving UUID."""
+    photo_uuid = str(uuid4())
+    temp_photos[photo_uuid] = photo_url
+    return photo_uuid
+
+
+def _photo_uuid_to_url(photo_uuid: str) -> str:
+    return f"http://127.0.0.1:{settings.port}/api/v1/resumes/tmp-photo/{photo_uuid}"
+
+
+@router.post("/{resume_id}/pdf")
+async def download_resume_pdf_post(
+    resume_id: str,
+    body: PdfDownloadRequest,
+) -> Response:
+    """Generate a PDF for a resume using headless Chromium (POST variant).
+
+    Accepts template settings in the request body to avoid URL length limits
+    when a profile photo (base64) is included.
+    """
+    resume = db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    photo_uuid: str | None = None
+    if body.photo_url:
+        photo_uuid = _store_temp_photo(body.photo_url)
+
+    try:
+        params = (
+            f"template={body.template}"
+            f"&pageSize={body.page_size}"
+            f"&marginTop={body.margin_top}"
+            f"&marginBottom={body.margin_bottom}"
+            f"&marginLeft={body.margin_left}"
+            f"&marginRight={body.margin_right}"
+            f"&sectionSpacing={body.section_spacing}"
+            f"&itemSpacing={body.item_spacing}"
+            f"&lineHeight={body.line_height}"
+            f"&fontSize={body.font_size}"
+            f"&headerScale={body.header_scale}"
+            f"&headerFont={body.header_font}"
+            f"&bodyFont={body.body_font}"
+            f"&compactMode={str(body.compact_mode).lower()}"
+            f"&showContactIcons={str(body.show_contact_icons).lower()}"
+            f"&accentColor={body.accent_color}"
+        )
+        if body.lang:
+            params = f"{params}&lang={body.lang}"
+        if photo_uuid:
+            params = f"{params}&photoUrl={_photo_uuid_to_url(photo_uuid)}"
+
+        url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
+        pdf_margins = {
+            "top": body.margin_top,
+            "right": body.margin_right,
+            "bottom": body.margin_bottom,
+            "left": body.margin_left,
+        }
+        try:
+            pdf_bytes = await render_resume_pdf(url, body.page_size, margins=pdf_margins)
+        except PDFRenderError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+    finally:
+        if photo_uuid:
+            temp_photos.pop(photo_uuid, None)
+
+    headers = {"Content-Disposition": f'attachment; filename="resume_{resume_id}.pdf"'}
+    return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
 @router.get("/{resume_id}/pdf")
 async def download_resume_pdf(
     resume_id: str,
@@ -1479,10 +1599,10 @@ async def download_resume_pdf(
     showContactIcons: bool = Query(False),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
     lang: str | None = Query(None, pattern="^[a-z]{2}(-[A-Z]{2})?$"),
-    photoUrl: str | None = Query(None),
 ) -> Response:
-    """Generate a PDF for a resume using headless Chromium.
+    """Generate a PDF for a resume using headless Chromium (no-photo fallback).
 
+    Used as a direct-link fallback when the primary POST download fails.
     Accepts template settings for customization:
     - template: swiss-single, swiss-two-column, modern, or modern-two-column
     - pageSize: A4 or LETTER
@@ -1523,9 +1643,6 @@ async def download_resume_pdf(
     )
     if lang:
         params = f"{params}&lang={lang}"
-    if photoUrl:
-        from urllib.parse import quote
-        params = f"{params}&photoUrl={quote(photoUrl, safe='')}"
     url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
 
     # Use the exact margins provided; compact mode only affects spacing.

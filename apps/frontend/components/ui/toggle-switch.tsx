@@ -40,7 +40,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   return (
     <div
       className={cn(
-        'flex items-center justify-between p-4 border border-black bg-white',
+        'flex items-center justify-between p-4 border border-black bg-card',
         'shadow-sw-sm',
         disabled && 'opacity-50 cursor-not-allowed',
         className
@@ -69,7 +69,11 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       >
         <span
           className={cn(
-            'pointer-events-none block h-4 w-4 bg-white border border-black',
+            // Knob stays cream in dark mode so it reads against both the
+            // on (blue) and off (dark paper-tint) backgrounds. The
+            // `dark:!bg-foreground` overrides the global bg-white redirect
+            // that would otherwise turn the knob into the dark card color.
+            'pointer-events-none block h-4 w-4 bg-white dark:!bg-foreground border border-black',
             'transition-transform duration-200',
             checked ? 'translate-x-6' : 'translate-x-1'
           )}

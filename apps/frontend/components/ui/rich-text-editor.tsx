@@ -18,6 +18,12 @@ interface RichTextEditorProps {
   className?: string;
   /** Minimum height of the editor */
   minHeight?: string;
+  /**
+   * When true, onChange receives the full HTML (including <p> wrappers).
+   * Use this when the caller needs to round-trip multi-paragraph content.
+   * Default false preserves the existing single-bullet behaviour.
+   */
+  preserveHtml?: boolean;
 }
 
 /**
@@ -34,6 +40,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   placeholder = 'Enter text...',
   className,
   minHeight = '60px',
+  preserveHtml = false,
 }) => {
   const [showLinkDialog, setShowLinkDialog] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
@@ -66,9 +73,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     onUpdate: ({ editor }) => {
       isInternalUpdateRef.current = true;
       const html = editor.getHTML();
-      // Convert <p> tags to plain content since we're in bullet mode
-      const cleanHtml = html.replace(/<p>/g, '').replace(/<\/p>/g, '').trim();
-      onChange(cleanHtml);
+      const output = preserveHtml ? html : html.replace(/<p>/g, '').replace(/<\/p>/g, '').trim();
+      onChange(output);
       // Reset flag after a tick to ensure it stays true through the render cycle
       setTimeout(() => {
         isInternalUpdateRef.current = false;
@@ -102,13 +108,15 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   // Sync external value changes (e.g., from parent reset)
   useEffect(() => {
     if (editor && !isInternalUpdateRef.current) {
-      const currentContent = editor.getHTML().replace(/<p>/g, '').replace(/<\/p>/g, '').trim();
+      const currentContent = preserveHtml
+        ? editor.getHTML()
+        : editor.getHTML().replace(/<p>/g, '').replace(/<\/p>/g, '').trim();
 
       if (value !== currentContent) {
         editor.commands.setContent(value || '');
       }
     }
-  }, [value, editor]);
+  }, [value, editor, preserveHtml]);
 
   // Handle link keyboard shortcut (Ctrl+K)
   useEffect(() => {
@@ -138,7 +146,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         <div className="flex items-center gap-1 p-1 border border-black bg-secondary h-9" />
         <div
           className={cn(
-            'w-full border border-black bg-white',
+            'w-full border border-black bg-card',
             'px-3 py-2 text-sm text-steel-grey rounded-none'
           )}
           style={{ minHeight }}
@@ -158,12 +166,12 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       <RichTextToolbar editor={editor} onLinkClick={handleLinkClick} />
       <div
         className={cn(
-          'w-full border border-black bg-white',
-          'px-3 py-2 text-sm text-black rounded-none',
+          'w-full border border-black bg-card',
+          'px-3 py-2 text-sm text-foreground rounded-none',
           'focus-within:ring-1 focus-within:ring-blue-700',
           '[&_.ProseMirror]:outline-none [&_.ProseMirror]:min-h-[36px]',
           '[&_.ProseMirror_p]:m-0',
-          '[&_.ProseMirror_a]:text-blue-700 [&_.ProseMirror_a]:underline'
+          '[&_.ProseMirror_a]:text-primary [&_.ProseMirror_a]:underline'
         )}
         style={{ minHeight }}
       >

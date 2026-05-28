@@ -540,6 +540,12 @@
     "noApiKeyMessage": "> No API key configured. Resume tailoring requires an LLM provider.",
     "configureApiKey": "Configure API Key",
     "configureApiKeyFirst": "Configure API Key First",
+    "checklistGate": {
+      "intro": "Research the role before pasting the job description",
+      "unlocked": "Research complete — paste the job description below",
+      "locked": "Complete the four research steps to unlock",
+      "buttonLocked": "Complete Research Checklist to Continue"
+    },
     "charactersCount": "{count} chars",
     "matchScore": "Match Score",
     "suggestions": "Suggestions",
@@ -603,6 +609,10 @@
     "lightMode": "Light",
     "darkMode": "Dark",
     "systemMode": "System",
+    "appearance": {
+      "title": "Appearance",
+      "description": "Pick a light or dark canvas, or follow your operating system's setting."
+    },
     "dangerZone": "Danger Zone",
     "clearApiKeys": "Clear API Keys",
     "clearApiKeysDescription": "Removes all stored API keys from the configuration. This action cannot be undone.",

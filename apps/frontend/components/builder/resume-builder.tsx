@@ -54,10 +54,23 @@ import { withLocalizedDefaultSections } from '@/lib/utils/section-helpers';
 import { useLanguage } from '@/lib/context/language-context';
 import { buildResumeFilename, downloadBlobAsFile, openUrlInNewTab } from '@/lib/utils/download';
 import type { RegenerateItemInput } from '@/lib/api/enrichment';
+import {
+  LEGACY_RESUME_DRAFT_KEY,
+  checklistKey,
+  coverLetterDraftKey,
+  outreachDraftKey,
+  remarksKey,
+  resumeDraftKey,
+} from '@/lib/builder/storage-keys';
 
 type TabId = 'checklist' | 'resume' | 'cover-letter' | 'outreach' | 'jd-match' | 'remarks';
 
-const STORAGE_KEY = 'resume_builder_draft';
+// Returns the per-resume draft key when we have a resumeId, otherwise falls
+// back to the legacy global key so the "no resumeId yet" flow (e.g. dashboard
+// preview before save) still works.
+const draftKeyFor = (resumeId: string | null): string =>
+  resumeId ? resumeDraftKey(resumeId) : LEGACY_RESUME_DRAFT_KEY;
+
 const SETTINGS_STORAGE_KEY = 'resume_builder_settings';
 const MASTER_SETTINGS_KEY = 'master_resume_settings';
 
@@ -131,13 +144,32 @@ const ResumeBuilderContent = () => {
     if (resumeId || hasUnsavedChanges || improvedPreview) {
       return;
     }
-    const savedDraft = localStorage.getItem(STORAGE_KEY);
+    const savedDraft = localStorage.getItem(LEGACY_RESUME_DRAFT_KEY);
     if (savedDraft) {
       return;
     }
     setResumeData(initialData);
     setLastSavedData(initialData);
   }, [initialData, resumeId, hasUnsavedChanges, improvedPreview]);
+
+  // One-time migration: copy the legacy global draft key into the new
+  // per-resume key the first time we load any resume that has an ID.
+  // This ensures users who had an in-progress draft under the global key
+  // don't lose it after the rollout, while preventing future overwrites
+  // when switching between resumes.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    const perResumeKey = resumeDraftKey(resumeId);
+    if (window.localStorage.getItem(perResumeKey)) return;
+    const legacy = window.localStorage.getItem(LEGACY_RESUME_DRAFT_KEY);
+    if (!legacy) return;
+    try {
+      window.localStorage.setItem(perResumeKey, legacy);
+      window.localStorage.removeItem(LEGACY_RESUME_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+  }, [resumeId]);
 
   // Tab state
   const [activeTab, setActiveTab] = useState<TabId>('checklist');
@@ -308,7 +340,7 @@ const ResumeBuilderContent = () => {
   // Load remarks from localStorage (per resume)
   useEffect(() => {
     if (!resumeId) return;
-    const stored = localStorage.getItem(`resume_builder_remarks_${resumeId}`);
+    const stored = localStorage.getItem(remarksKey(resumeId));
     if (stored) {
       try {
         const parsed = JSON.parse(stored) as { enabled?: boolean; text?: string };
@@ -324,10 +356,51 @@ const ResumeBuilderContent = () => {
   useEffect(() => {
     if (!resumeId) return;
     localStorage.setItem(
-      `resume_builder_remarks_${resumeId}`,
+      remarksKey(resumeId),
       JSON.stringify({ enabled: remarksEnabled, text: remarks })
     );
   }, [resumeId, remarks, remarksEnabled]);
+
+  // Load cover letter draft (browser refresh / restart recovery).
+  // Runs once per resumeId; if a draft exists, it wins over whatever the
+  // API load below later sets, because the user's local edits are newer
+  // than any persisted backend copy until they explicitly save.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem(coverLetterDraftKey(resumeId));
+    if (stored !== null) {
+      setCoverLetter(stored);
+    }
+  }, [resumeId]);
+
+  // Persist cover letter draft to localStorage on every change.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(coverLetterDraftKey(resumeId), coverLetter);
+    } catch {
+      // Quota / privacy mode — ignore
+    }
+  }, [resumeId, coverLetter]);
+
+  // Load outreach draft.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem(outreachDraftKey(resumeId));
+    if (stored !== null) {
+      setOutreachMessage(stored);
+    }
+  }, [resumeId]);
+
+  // Persist outreach draft.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(outreachDraftKey(resumeId), outreachMessage);
+    } catch {
+      // ignore
+    }
+  }, [resumeId, outreachMessage]);
 
   // Compute remarks accent: red when there's actual content; green otherwise
   const remarksAccent: 'red' | 'green' =
@@ -401,14 +474,15 @@ const ResumeBuilderContent = () => {
         if (improvedOutreach) {
           setOutreachMessage(improvedOutreach);
         }
-        // Persist to localStorage as backup
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(improvedPreview));
+        // Persist to localStorage as backup (per-resume when we have an id)
+        localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(improvedPreview));
         setLoadingState('loaded');
         return;
       }
 
       // Priority 3: Restore from localStorage (browser refresh recovery)
-      const savedDraft = localStorage.getItem(STORAGE_KEY);
+      const draftKey = draftKeyFor(resumeId);
+      const savedDraft = localStorage.getItem(draftKey);
       if (savedDraft) {
         try {
           const parsed = JSON.parse(savedDraft);
@@ -418,7 +492,7 @@ const ResumeBuilderContent = () => {
           setLoadingState('loaded');
           return;
         } catch {
-          localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(draftKey);
         }
       }
 
@@ -462,12 +536,15 @@ const ResumeBuilderContent = () => {
     };
   }, [isTailoredResume, resumeId]);
 
-  const handleUpdate = useCallback((newData: ResumeData) => {
-    setResumeData(newData);
-    setHasUnsavedChanges(true);
-    // Auto-save draft to localStorage
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(newData));
-  }, []);
+  const handleUpdate = useCallback(
+    (newData: ResumeData) => {
+      setResumeData(newData);
+      setHasUnsavedChanges(true);
+      // Auto-save draft to localStorage (per-resume when we have an id)
+      localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(newData));
+    },
+    [resumeId]
+  );
 
   const handleSettingsChange = useCallback((newSettings: TemplateSettings) => {
     setTemplateSettings(newSettings);
@@ -494,12 +571,14 @@ const ResumeBuilderContent = () => {
     if (isExporting) return;
     try {
       setIsExporting(true);
-      // Build remarks map from localStorage across all known resumes
+      // Build remarks map from localStorage across all known resumes.
+      // Key prefix is the same one produced by remarksKey() in storage-keys.ts.
+      const REMARKS_PREFIX = 'resume_builder_remarks_';
       const remarksMap: Record<string, string> = {};
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (!key || !key.startsWith('resume_builder_remarks_')) continue;
-        const rid = key.replace('resume_builder_remarks_', '');
+        if (!key || !key.startsWith(REMARKS_PREFIX)) continue;
+        const rid = key.slice(REMARKS_PREFIX.length);
         try {
           const parsed = JSON.parse(localStorage.getItem(key) || '{}') as {
             enabled?: boolean;
@@ -541,7 +620,7 @@ const ResumeBuilderContent = () => {
       setResumeData(nextData);
       setLastSavedData(nextData);
       setHasUnsavedChanges(false);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextData));
+      localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(nextData));
       // Fire-and-forget export. Don't block save success on this.
       void triggerExport();
     } catch (error) {
@@ -555,7 +634,7 @@ const ResumeBuilderContent = () => {
   const handleReset = () => {
     setResumeData(lastSavedData);
     setHasUnsavedChanges(false);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(lastSavedData));
+    localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(lastSavedData));
   };
 
   const getCompanyFromTitle = (title: string | null | undefined): string | null => {
@@ -797,7 +876,7 @@ const ResumeBuilderContent = () => {
                   {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
                 </span>
                 {hasUnsavedChanges && (
-                  <span className="flex items-center gap-1 text-xs font-mono text-amber-600 bg-amber-50 px-2 py-1 border border-amber-200">
+                  <span className="flex items-center gap-1 text-xs font-mono text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-950 px-2 py-1 border border-amber-200 dark:border-amber-800">
                     <AlertTriangle className="w-3 h-3" />
                     {t('builder.unsavedDraft')}
                   </span>
@@ -1174,7 +1253,13 @@ const ResumeBuilderContent = () => {
               {/* Checklist */}
               {activeTab === 'checklist' && (
                 <div className="p-6">
-                  <ChecklistPanel onAllComplete={setChecklistDone} />
+                  <ChecklistPanel
+                    storageKey={resumeId ? checklistKey(resumeId) : undefined}
+                    // When the tailor flow seeded the four pre-tailor research
+                    // steps, jump straight to step 5 in the builder.
+                    startStepResolver={(completed) => (completed.length >= 4 ? 4 : 0)}
+                    onAllComplete={setChecklistDone}
+                  />
                 </div>
               )}
 
