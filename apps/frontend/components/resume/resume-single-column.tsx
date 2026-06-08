@@ -140,9 +140,7 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
                           {exp.github && (
                             <a
                               href={
-                                exp.github.startsWith('http')
-                                  ? exp.github
-                                  : `https://${exp.github}`
+                                exp.github.startsWith('http') ? exp.github : `https://${exp.github}`
                               }
                               target="_blank"
                               rel="noopener noreferrer"
@@ -342,13 +340,11 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
             <div className={baseStyles['resume-items']}>
               {hobbies.map((hobby) => (
                 <div key={hobby.id} className={baseStyles['resume-item']}>
-                  <div
-                    className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
-                  >
+                  <div className={`flex items-baseline gap-2 ${baseStyles['resume-row-tight']}`}>
                     <h4 className={baseStyles['resume-item-title']}>{hobby.name}</h4>
                     {hobby.years && (
-                      <span className={`${baseStyles['resume-date']} ml-4`}>
-                        {formatDateRange(hobby.years)}
+                      <span className={baseStyles['resume-date']}>
+                        · {formatDateRange(hobby.years)}
                       </span>
                     )}
                   </div>

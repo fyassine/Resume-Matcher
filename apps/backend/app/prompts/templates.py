@@ -35,6 +35,8 @@ RESUME_SCHEMA_EXAMPLE = """{
       "company": "Tech Corp",
       "location": "San Francisco, CA",
       "years": "Jan 2020 - Present",
+      "github": null,
+      "website": null,
       "description": [
         "Led development of microservices architecture",
         "Improved system performance by 40%"
@@ -98,6 +100,8 @@ IMPROVE_SCHEMA_EXAMPLE = """{
       "company": "Tech Corp",
       "location": "San Francisco, CA",
       "years": "Jan 2020 - Present",
+      "github": null,
+      "website": null,
       "description": [
         "Led development of microservices architecture",
         "Improved system performance by 40%"

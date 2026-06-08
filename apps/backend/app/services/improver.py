@@ -1255,6 +1255,36 @@ def calculate_resume_diff(
             confidences=confidences,
         )
 
+    # 3b. Compare personal project descriptions
+    original_projects = original.get("personalProjects", [])
+    improved_projects = improved.get("personalProjects", [])
+    for idx in range(max(len(original_projects), len(improved_projects))):
+        original_entry = original_projects[idx] if idx < len(original_projects) else None
+        improved_entry = improved_projects[idx] if idx < len(improved_projects) else None
+        _append_list_changes(
+            changes,
+            field_path=f"personalProjects[{idx}].description",
+            field_type="description",
+            original_items=_extract_description_list(original_entry),
+            improved_items=_extract_description_list(improved_entry),
+            confidences=confidences,
+        )
+
+    # 3c. Compare education descriptions
+    original_education = original.get("education", [])
+    improved_education = improved.get("education", [])
+    for idx in range(max(len(original_education), len(improved_education))):
+        original_entry = original_education[idx] if idx < len(original_education) else None
+        improved_entry = improved_education[idx] if idx < len(improved_education) else None
+        _append_list_changes(
+            changes,
+            field_path=f"education[{idx}].description",
+            field_type="description",
+            original_items=_extract_description_list(original_entry),
+            improved_items=_extract_description_list(improved_entry),
+            confidences=confidences,
+        )
+
     # 4. Compare certifications (order changes are intentionally ignored)
     orig_certs = _build_string_index(
         original.get("additional", {}).get("certificationsTraining", []),
@@ -1302,6 +1332,7 @@ def calculate_resume_diff(
         original.get("education", []),
         improved.get("education", []),
         _format_education_entry,
+        {"description"},
     )
     _append_entry_changes(
         changes,
@@ -1310,6 +1341,7 @@ def calculate_resume_diff(
         original.get("personalProjects", []),
         improved.get("personalProjects", []),
         _format_project_entry,
+        {"description"},
     )
 
     # 6. Build summary

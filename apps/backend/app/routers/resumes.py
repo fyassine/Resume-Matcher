@@ -144,7 +144,7 @@ def _raise_improve_error(
     error: Exception,
     detail: str,
 ) -> NoReturn:
-    logger.error("Resume %s failed during %s: %s", action, stage, error)
+    logger.error("Resume %s failed during %s: %s", action, stage, error, exc_info=error)
     raise HTTPException(status_code=500, detail=detail)
 
 
@@ -742,7 +742,7 @@ async def improve_resume_preview_endpoint(
     language = get_content_language()
     prompt_id = request.prompt_id or _get_default_prompt_id()
 
-    stage = "load_job_keywords"
+    stage_ref: list[str] = ["load_job_keywords"]
     detail = "Failed to preview resume. Please try again."
     try:
         return await asyncio.wait_for(
@@ -752,6 +752,7 @@ async def improve_resume_preview_endpoint(
                 job=job,
                 language=language,
                 prompt_id=prompt_id,
+                stage_ref=stage_ref,
             ),
             timeout=240.0,  # 4-minute hard limit
         )
@@ -766,7 +767,7 @@ async def improve_resume_preview_endpoint(
             detail="Resume tailoring timed out. Please try again with a shorter job description or a simpler prompt.",
         )
     except Exception as e:
-        _raise_improve_error("preview", stage, e, detail)
+        _raise_improve_error("preview", stage_ref[0], e, detail)
 
 
 async def _improve_preview_flow(
@@ -776,8 +777,10 @@ async def _improve_preview_flow(
     job: dict[str, Any],
     language: str,
     prompt_id: str,
+    stage_ref: list[str],
 ) -> ImproveResumeResponse:
     """Inner flow for improve/preview, extracted so it can be wrapped in wait_for."""
+    stage_ref[0] = "load_job_keywords"
     job_keywords = job.get("job_keywords")
     job_keywords_hash = job.get("job_keywords_hash")
     content_hash = _hash_job_content(job["content"])
@@ -836,6 +839,7 @@ async def _improve_preview_flow(
             logger.warning("Skill target planning failed, continuing without it: %s", e)
             response_warnings.append("Skill target planning failed")
 
+        stage_ref[0] = "generate_diffs"
         diff_result = await generate_resume_diffs(
             original_resume=resume["content"],
             job_description=job["content"],
@@ -846,6 +850,7 @@ async def _improve_preview_flow(
             skill_targets=skill_targets,
         )
 
+        stage_ref[0] = "apply_diffs"
         improved_data, applied_changes, rejected_changes = apply_diffs(
             original=original_resume_data,
             changes=diff_result.changes,
@@ -873,6 +878,7 @@ async def _improve_preview_flow(
         )
     else:
         # Fallback to full-output mode when no structured data available
+        stage_ref[0] = "improve_resume_full"
         improved_data = await improve_resume(
             original_resume=resume["content"],
             job_description=job["content"],
@@ -883,6 +889,7 @@ async def _improve_preview_flow(
         )
 
     # Safety nets (defense in depth — should rarely activate with diff-based flow)
+    stage_ref[0] = "post_processing"
     improved_data, preserve_warnings = _preserve_personal_info(
         original_resume_data,
         improved_data,
@@ -976,6 +983,7 @@ async def _improve_preview_flow(
             "Personal info fields were preserved from the original resume."
         )
 
+    stage_ref[0] = "validate_schema"
     improved_text = json.dumps(improved_data, indent=2)
     # Hash the Pydantic-normalized form so it matches what confirm will compute.
     # At confirm, request.improved_data.model_dump() runs the same normalization
@@ -1012,6 +1020,7 @@ async def _improve_preview_flow(
         response_warnings.append(f"Could not calculate changes: {diff_error}")
     improvements = generate_improvements(job_keywords)
 
+    stage_ref[0] = "build_response"
     request_id = str(uuid4())
     return ImproveResumeResponse(
         request_id=request_id,

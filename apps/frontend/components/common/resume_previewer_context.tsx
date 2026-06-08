@@ -19,6 +19,8 @@ export interface ExperienceEntry {
   company: string;
   location?: string;
   years?: string;
+  github?: string | null;
+  website?: string | null;
   description: string[];
 }
 

@@ -471,13 +471,11 @@ export const ResumeTwoColumn: React.FC<ResumeTwoColumnProps> = ({
               <div className={baseStyles['resume-items']}>
                 {hobbies.map((hobby) => (
                   <div key={hobby.id} className={baseStyles['resume-item']}>
-                    <div
-                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
-                    >
+                    <div className={`flex items-baseline gap-2 ${baseStyles['resume-row-tight']}`}>
                       <h4 className={baseStyles['resume-item-title-sm']}>{hobby.name}</h4>
                       {hobby.years && (
-                        <span className={`${baseStyles['resume-date']} ml-2`}>
-                          {formatDateRange(hobby.years)}
+                        <span className={baseStyles['resume-date']}>
+                          · {formatDateRange(hobby.years)}
                         </span>
                       )}
                     </div>

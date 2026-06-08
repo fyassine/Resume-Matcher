@@ -143,6 +143,8 @@ class Experience(BaseModel):
     company: str = ""
     location: str | None = None
     years: str = ""
+    github: str | None = None
+    website: str | None = None
     description: list[str] = Field(default_factory=list)
 
     @field_validator("description", mode="before")
