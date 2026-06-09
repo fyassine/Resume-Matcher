@@ -19,6 +19,7 @@ import Settings from 'lucide-react/dist/esm/icons/settings';
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle';
 import Upload from 'lucide-react/dist/esm/icons/upload';
 import X from 'lucide-react/dist/esm/icons/x';
+import Search from 'lucide-react/dist/esm/icons/search';
 
 import {
   fetchResume,
@@ -449,13 +450,6 @@ export default function DashboardPage() {
   const filtersActive =
     searchQuery.trim().length > 0 || companyFilter !== '__all__' || statusFilter !== '__all__';
 
-  const totalCards = 1 + filteredResumes.length + 1;
-  const fillerCount = Math.max(0, (5 - (totalCards % 5)) % 5);
-  const extraFillerCount = 5;
-  // CSS-var-backed neutrals so filler tiles flip with the theme. The
-  // hex literals previously here didn't respect dark mode.
-  const fillerPalette = ['bg-secondary', 'bg-paper-tint', 'bg-muted', 'bg-accent'];
-
   return (
     <div className="space-y-6">
       {/* Configuration Warning Banner */}
@@ -540,61 +534,164 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Search + Filters + Export */}
-      {tailoredResumes.length > 0 && (
-        <div className="border-2 border-black bg-white p-3 shadow-sw-default flex flex-col md:flex-row md:items-center gap-3">
-          <input
-            type="search"
-            placeholder="Search role, company, or filename…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="flex-1 min-w-0 border border-black rounded-none px-3 py-2 font-mono text-sm bg-transparent focus:outline-none focus:border-blue-700"
-          />
-          <select
-            value={companyFilter}
-            onChange={(e) => setCompanyFilter(e.target.value)}
-            className="border border-black rounded-none px-3 py-2 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
-          >
-            <option value="__all__">All companies</option>
-            {companyOptions.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ApplicationStatus | '__all__')}
-            className="border border-black rounded-none px-3 py-2 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
-          >
-            <option value="__all__">All statuses</option>
-            <option value="not_applied">Not applied</option>
-            <option value="in_progress">In progress</option>
-            <option value="applied">Applied</option>
-          </select>
-          <Button
-            variant="success"
-            size="sm"
-            onClick={handleExportAll}
-            disabled={isExporting}
-            className="rounded-none font-mono text-xs uppercase"
-          >
-            {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-            {isExporting ? 'Exporting…' : 'Export All'}
-          </Button>
-        </div>
-      )}
+      <SwissGrid
+        tableSlot={
+          tailoredResumes.length > 0 ? (
+            <>
+              {/* Search + Filters + Export */}
+              <div className="border-b border-black px-4 py-2 flex flex-col md:flex-row md:items-center gap-2 bg-canvas">
+                <div className="relative w-[320px] flex-shrink-0">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-steel-grey pointer-events-none" />
+                  <input
+                    type="search"
+                    placeholder="Search role, company, or filename…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full h-10 border border-black rounded-none pl-9 pr-3 font-mono text-xs bg-transparent focus:outline-none focus:border-blue-700"
+                  />
+                </div>
+                <select
+                  value={companyFilter}
+                  onChange={(e) => setCompanyFilter(e.target.value)}
+                  className="h-10 border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+                >
+                  <option value="__all__">All companies</option>
+                  {companyOptions.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as ApplicationStatus | '__all__')}
+                  className="h-10 border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+                >
+                  <option value="__all__">All statuses</option>
+                  <option value="not_applied">Not applied</option>
+                  <option value="in_progress">In progress</option>
+                  <option value="applied">Applied</option>
+                </select>
+                <Button
+                  variant="success"
+                  onClick={handleExportAll}
+                  disabled={isExporting}
+                  className="h-10 rounded-none font-mono text-xs uppercase"
+                >
+                  {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                  {isExporting ? 'Exporting…' : 'Export All'}
+                </Button>
+              </div>
 
-      <SwissGrid>
+              {/* Applications Table */}
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className="border-b border-black bg-canvas">
+                    <th className="w-14 px-4 py-3" />
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-left">Role</th>
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-left">Status</th>
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-left hidden md:table-cell">
+                      Processing
+                    </th>
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-right hidden lg:table-cell whitespace-nowrap">
+                      Last Edited
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredResumes.map((resume) => {
+                    const composedTitle =
+                      resume.targetJobTitle && resume.targetCompany
+                        ? `${resume.targetJobTitle} @ ${resume.targetCompany}`
+                        : resume.targetJobTitle || resume.targetCompany || null;
+                    const title =
+                      composedTitle ||
+                      resume.title ||
+                      resume.jobSnippet ||
+                      resume.filename ||
+                      t('dashboard.tailoredResume');
+                    const color = cardPalette[hashTitle(title) % cardPalette.length];
+                    const monogram = getMonogram(title);
+                    const status: ApplicationStatus = resume.application_status ?? 'not_applied';
+                    return (
+                      <tr
+                        key={resume.resume_id}
+                        className="border-b border-black cursor-pointer hover:bg-blue-50 group"
+                        onClick={() => router.push(`/resumes/${resume.resume_id}`)}
+                      >
+                        <td className="px-4 py-3">
+                          <div
+                            className="w-10 h-10 border-2 border-black flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: color.bg, color: color.fg }}
+                          >
+                            <span className="font-mono font-bold text-xs">{monogram}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-serif font-bold text-sm leading-tight">{title}</p>
+                          {status === 'applied' && resume.applied_at && (
+                            <p className="font-mono text-[10px] italic text-green-700 mt-0.5">
+                              Applied on {formatAppliedAt(resume.applied_at)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <select
+                            value={status}
+                            onChange={(e) =>
+                              handleStatusChange(
+                                resume.resume_id,
+                                e.target.value as ApplicationStatus
+                              )
+                            }
+                            className={`border-2 rounded-none px-2 py-1 font-mono text-xs uppercase bg-white focus:outline-none ${
+                              status === 'applied'
+                                ? 'border-green-700 text-green-700'
+                                : status === 'in_progress'
+                                  ? 'border-blue-700 text-blue-700'
+                                  : 'border-steel-grey text-steel-grey'
+                            }`}
+                          >
+                            <option value="not_applied">Not applied</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="applied">Applied</option>
+                          </select>
+                        </td>
+                        <td className="px-4 py-3 hidden md:table-cell">
+                          <span className="font-mono text-xs uppercase text-steel-grey">
+                            {resume.processing_status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right hidden lg:table-cell whitespace-nowrap">
+                          <span className="font-mono text-xs uppercase text-steel-grey">
+                            {formatDate(resume.updated_at || resume.created_at)}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filtersActive && filteredResumes.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="px-4 py-8 text-center font-mono text-sm uppercase text-steel-grey"
+                      >
+                        No resumes match the current filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </>
+          ) : undefined
+        }
+      >
         {/* 1. Master Resume Logic */}
         {!masterResumeId ? (
           // LLM Not Configured or Upload State
           !isLlmConfigured && !statusLoading ? (
             <Link href="/settings" className="block h-full">
-              <Card
-                variant="interactive"
-                className="aspect-square h-full border-dashed border-warning bg-amber-50"
-              >
+              <Card variant="interactive" className="h-44 border-dashed border-warning bg-amber-50">
                 <div className="flex-1 flex flex-col justify-between">
                   <div className="w-14 h-14 border-2 border-warning bg-white flex items-center justify-center mb-4">
                     <AlertTriangle className="w-7 h-7 text-warning" />
@@ -622,10 +719,7 @@ export default function DashboardPage() {
               onOpenChange={setIsUploadDialogOpen}
               onUploadComplete={handleUploadComplete}
               trigger={
-                <Card
-                  variant="interactive"
-                  className="aspect-square h-full hover:bg-primary hover:text-canvas"
-                >
+                <Card variant="interactive" className="h-44 hover:bg-primary hover:text-canvas">
                   <div className="flex-1 flex flex-col justify-between pointer-events-none">
                     <div className="w-14 h-14 border-2 border-current flex items-center justify-center mb-4">
                       <span className="text-2xl leading-none relative top-[-2px]">+</span>
@@ -648,11 +742,11 @@ export default function DashboardPage() {
           // Master Resume Exists
           <Card
             variant="interactive"
-            className="aspect-square h-full"
+            className="h-44"
             onClick={() => router.push(`/resumes/${masterResumeId}`)}
           >
             <div className="flex-1 flex flex-col h-full">
-              <div className="flex justify-between items-start mb-6">
+              <div className="flex justify-between items-start mb-3">
                 <div className="w-16 h-16 border-2 border-black bg-blue-700 text-white flex items-center justify-center">
                   <span className="font-mono font-bold text-lg">M</span>
                 </div>
@@ -718,96 +812,13 @@ export default function DashboardPage() {
           </Card>
         )}
 
-        {/* 2. Tailored Resumes */}
-        {filteredResumes.map((resume) => {
-          const composedTitle =
-            resume.targetJobTitle && resume.targetCompany
-              ? `${resume.targetJobTitle} @ ${resume.targetCompany}`
-              : resume.targetJobTitle || resume.targetCompany || null;
-          const title =
-            composedTitle ||
-            resume.title ||
-            resume.jobSnippet ||
-            resume.filename ||
-            t('dashboard.tailoredResume');
-          const color = cardPalette[hashTitle(title) % cardPalette.length];
-          const status: ApplicationStatus = resume.application_status ?? 'not_applied';
-          return (
-            <Card
-              key={resume.resume_id}
-              variant="interactive"
-              className="aspect-square h-full bg-canvas"
-              onClick={() => router.push(`/resumes/${resume.resume_id}`)}
-            >
-              <div className="flex-1 flex flex-col">
-                <div className="flex justify-between items-start mb-4">
-                  <div
-                    className="w-12 h-12 border-2 border-black flex items-center justify-center"
-                    style={{ backgroundColor: color.bg, color: color.fg }}
-                  >
-                    <span className="font-mono font-bold">{getMonogram(title)}</span>
-                  </div>
-                  <span className="font-mono text-xs text-steel-grey uppercase">
-                    {resume.processing_status}
-                  </span>
-                </div>
-                <CardTitle className="text-lg">
-                  <span className="block font-serif text-base font-bold leading-tight mb-1 w-full line-clamp-3">
-                    {title}
-                  </span>
-                </CardTitle>
-                <div className="mt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
-                  <select
-                    value={status}
-                    onChange={(e) =>
-                      handleStatusChange(resume.resume_id, e.target.value as ApplicationStatus)
-                    }
-                    className={`w-full border-2 rounded-none px-2 py-1 font-mono text-xs uppercase bg-white focus:outline-none ${
-                      status === 'applied'
-                        ? 'border-green-700 text-green-700'
-                        : status === 'in_progress'
-                          ? 'border-blue-700 text-blue-700'
-                          : 'border-steel-grey text-steel-grey'
-                    }`}
-                  >
-                    <option value="not_applied">Not applied</option>
-                    <option value="in_progress">In progress</option>
-                    <option value="applied">Applied</option>
-                  </select>
-                  {status === 'applied' && resume.applied_at && (
-                    <p className="font-mono text-[10px] italic text-green-700">
-                      Applied on {formatAppliedAt(resume.applied_at)}
-                    </p>
-                  )}
-                </div>
-                <CardDescription className="mt-auto pt-3 uppercase">
-                  {t('dashboard.edited', {
-                    date: formatDate(resume.updated_at || resume.created_at),
-                  })}{' '}
-                </CardDescription>
-              </div>
-            </Card>
-          );
-        })}
-
-        {/* Empty state when filters yield no results */}
-        {filtersActive && filteredResumes.length === 0 && tailoredResumes.length > 0 && (
-          <Card variant="ghost" className="aspect-square h-full md:col-span-2 bg-canvas">
-            <div className="flex-1 flex flex-col items-center justify-center text-center">
-              <p className="font-mono text-sm uppercase text-steel-grey">
-                No resumes match the current filters.
-              </p>
-            </div>
-          </Card>
-        )}
-
-        {/* 3. Create Tailored Resume */}
-        <Card className="aspect-square h-full" variant="default">
+        {/* 2. Create Tailored Resume */}
+        <Card className="h-44" variant="default">
           <div className="flex-1 flex flex-col items-center justify-center text-center h-full">
             <Button
               onClick={() => router.push('/tailor')}
               disabled={!isTailorEnabled}
-              className="w-20 h-20 bg-blue-700 text-white border-2 border-black shadow-sw-default hover:bg-blue-800 hover:translate-y-[2px] hover:translate-x-[2px] hover:shadow-none transition-all rounded-none"
+              className="w-14 h-14 bg-blue-700 text-white border-2 border-black shadow-sw-default hover:bg-blue-800 hover:translate-y-[2px] hover:translate-x-[2px] hover:shadow-none transition-all rounded-none"
             >
               <Plus className="w-8 h-8" />
             </Button>
@@ -816,25 +827,6 @@ export default function DashboardPage() {
             </p>
           </div>
         </Card>
-
-        {/* 4. Fillers */}
-        {Array.from({ length: fillerCount }).map((_, index) => (
-          <Card
-            key={`filler-${index}`}
-            variant="ghost"
-            noPadding
-            className="hidden md:block bg-canvas aspect-square h-full opacity-50 pointer-events-none"
-          />
-        ))}
-
-        {Array.from({ length: extraFillerCount }).map((_, index) => (
-          <Card
-            key={`extra-filler-${index}`}
-            variant="ghost"
-            noPadding
-            className={`hidden md:block ${fillerPalette[index % fillerPalette.length]} aspect-square h-full opacity-70 pointer-events-none`}
-          />
-        ))}
 
         <ConfirmDialog
           open={showDeleteDialog}

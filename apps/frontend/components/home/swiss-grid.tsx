@@ -5,7 +5,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from '@/lib/i18n';
 
-export const SwissGrid = ({ children }: { children: React.ReactNode }) => {
+export const SwissGrid = ({
+  children,
+  tableSlot,
+}: {
+  children: React.ReactNode;
+  tableSlot?: React.ReactNode;
+}) => {
   const { t } = useTranslations();
 
   return (
@@ -37,10 +43,11 @@ export const SwissGrid = ({ children }: { children: React.ReactNode }) => {
             ultra-wide screens the cards no longer over-stretch. */}
         <div className="@container flex-1 overflow-y-auto overflow-x-hidden relative z-10">
           <div className="p-[1.5px]">
-            <div className="grid grid-cols-1 @2xl:grid-cols-2 @3xl:grid-cols-3 @5xl:grid-cols-5 bg-black gap-[1px] border-b border-black">
+            <div className="grid grid-cols-1 @2xl:grid-cols-2 bg-black gap-[1px] border-b border-black">
               {children}
             </div>
           </div>
+          {tableSlot && <div className="border-b border-black bg-canvas">{tableSlot}</div>}
         </div>
 
         {/* Footer - stays above hovered cards */}
