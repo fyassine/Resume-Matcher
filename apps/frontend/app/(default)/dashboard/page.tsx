@@ -539,8 +539,8 @@ export default function DashboardPage() {
           tailoredResumes.length > 0 ? (
             <>
               {/* Search + Filters + Export */}
-              <div className="border-b border-black px-4 py-2 flex flex-col md:flex-row md:items-center gap-2 bg-canvas">
-                <div className="relative w-[320px] flex-shrink-0">
+              <div className="border-b border-black px-4 py-2 flex flex-col md:flex-row md:items-center md:justify-between gap-2 bg-canvas">
+                <div className="relative flex-1 max-w-[400px]">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-steel-grey pointer-events-none" />
                   <input
                     type="search"
@@ -550,37 +550,41 @@ export default function DashboardPage() {
                     className="w-full h-10 border border-black rounded-none pl-9 pr-3 font-mono text-xs bg-transparent focus:outline-none focus:border-blue-700"
                   />
                 </div>
-                <select
-                  value={companyFilter}
-                  onChange={(e) => setCompanyFilter(e.target.value)}
-                  className="h-10 border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
-                >
-                  <option value="__all__">All companies</option>
-                  {companyOptions.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as ApplicationStatus | '__all__')}
-                  className="h-10 border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
-                >
-                  <option value="__all__">All statuses</option>
-                  <option value="not_applied">Not applied</option>
-                  <option value="in_progress">In progress</option>
-                  <option value="applied">Applied</option>
-                </select>
-                <Button
-                  variant="success"
-                  onClick={handleExportAll}
-                  disabled={isExporting}
-                  className="h-10 rounded-none font-mono text-xs uppercase"
-                >
-                  {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                  {isExporting ? 'Exporting…' : 'Export All'}
-                </Button>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <select
+                    value={companyFilter}
+                    onChange={(e) => setCompanyFilter(e.target.value)}
+                    className="h-10 w-fit border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+                  >
+                    <option value="__all__">All companies</option>
+                    {companyOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as ApplicationStatus | '__all__')
+                    }
+                    className="h-10 w-fit border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+                  >
+                    <option value="__all__">All statuses</option>
+                    <option value="not_applied">Not applied</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="applied">Applied</option>
+                  </select>
+                  <Button
+                    variant="success"
+                    onClick={handleExportAll}
+                    disabled={isExporting}
+                    className="h-10 rounded-none font-mono text-xs uppercase"
+                  >
+                    {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                    {isExporting ? 'Exporting…' : 'Export All'}
+                  </Button>
+                </div>
               </div>
 
               {/* Applications Table */}
