@@ -200,10 +200,23 @@ class Hobby(BaseModel):
         return _coerce_string_list(value)
 
 
+class SkillCategory(BaseModel):
+    """A named group of skills (e.g. 'Machine Learning')."""
+
+    name: str = ""
+    skills: list[str] = Field(default_factory=list)
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _normalize_skills(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
+
 class AdditionalInfo(BaseModel):
     """Additional information section."""
 
     technicalSkills: list[str] = Field(default_factory=list)
+    skillCategories: list[SkillCategory] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     certificationsTraining: list[str] = Field(default_factory=list)
     awards: list[str] = Field(default_factory=list)

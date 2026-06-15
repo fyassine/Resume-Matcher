@@ -16,11 +16,11 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app.photo_store import temp_photos
+from app.photo_store import temp_photos, temp_resume_data
 
 from app.config_cache import get_content_language, load_config as _load_config
 from app.database import db
-from app.pdf import render_resume_pdf, PDFRenderError
+from app.pdf import render_resume_pdf, render_resume_page_images, PDFRenderError
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -307,7 +307,68 @@ def _preserve_original_skills(
             logger.info("Restored %d dropped items in additional.%s", restored, field)
         result_additional[field] = current_items
 
+    _preserve_original_skill_categories(orig_additional, result_additional)
+
     return result
+
+
+def _preserve_original_skill_categories(
+    orig_additional: dict[str, Any],
+    result_additional: dict[str, Any],
+) -> None:
+    """Restore any categorized skills dropped by the LLM.
+
+    Mirrors the flat-list safety net: no original skill in
+    ``additional.skillCategories`` is ever lost. If the LLM dropped the field
+    entirely the originals are restored wholesale; otherwise dropped skills are
+    appended back into their original category (matched by name).
+    """
+    orig_categories = orig_additional.get("skillCategories", [])
+    if not isinstance(orig_categories, list) or not orig_categories:
+        return
+
+    result_categories = result_additional.get("skillCategories", [])
+    if not isinstance(result_categories, list) or not result_categories:
+        result_additional["skillCategories"] = copy.deepcopy(orig_categories)
+        logger.info("Restored dropped additional.skillCategories")
+        return
+
+    # Index result categories by case-insensitive name.
+    result_by_name: dict[str, dict[str, Any]] = {}
+    for cat in result_categories:
+        if isinstance(cat, dict):
+            result_by_name[str(cat.get("name", "")).casefold()] = cat
+
+    restored = 0
+    for orig_cat in orig_categories:
+        if not isinstance(orig_cat, dict):
+            continue
+        orig_skills = orig_cat.get("skills", [])
+        if not isinstance(orig_skills, list) or not orig_skills:
+            continue
+
+        name_key = str(orig_cat.get("name", "")).casefold()
+        target = result_by_name.get(name_key)
+        if target is None:
+            # Whole category dropped — restore it.
+            result_categories.append(copy.deepcopy(orig_cat))
+            result_by_name[name_key] = result_categories[-1]
+            restored += len(orig_skills)
+            continue
+
+        current_skills = target.get("skills", [])
+        if not isinstance(current_skills, list):
+            current_skills = []
+        current_lower = {s.casefold() for s in current_skills if isinstance(s, str)}
+        for skill in orig_skills:
+            if isinstance(skill, str) and skill.casefold() not in current_lower:
+                current_skills.append(skill)
+                current_lower.add(skill.casefold())
+                restored += 1
+        target["skills"] = current_skills
+
+    if restored:
+        logger.info("Restored %d dropped categorized skills", restored)
 
 
 def _protect_custom_sections(
@@ -545,6 +606,10 @@ class PdfDownloadRequest(BaseModel):
     accent_color: str = "blue"
     lang: str | None = None
     photo_url: str | None = None
+    # Live (possibly unsaved) resume content. When present, the render uses this
+    # instead of the DB copy so the output reflects the user's current edits and
+    # matches the server-rendered preview exactly.
+    resume_data: dict[str, Any] | None = None
 
 
 ALLOWED_TYPES = {
@@ -1527,6 +1592,75 @@ def _photo_uuid_to_url(photo_uuid: str) -> str:
     return f"http://127.0.0.1:{settings.port}/api/v1/resumes/tmp-photo/{photo_uuid}"
 
 
+@router.get("/preview-data/{data_id}")
+async def serve_preview_data(data_id: str) -> Response:
+    """Serve transiently-stored resume data by UUID for headless rendering.
+
+    The entry is NOT deleted here; the preview/PDF endpoint's finally block
+    removes it so the headless browser can re-fetch it if needed during a render.
+    """
+    data = temp_resume_data.get(data_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Preview data not found or expired")
+    return Response(content=json.dumps(data), media_type="application/json")
+
+
+def _store_temp_resume_data(resume_data: dict[str, Any]) -> str:
+    """Store live resume JSON in temp_resume_data and return the serving UUID."""
+    data_id = str(uuid4())
+    temp_resume_data[data_id] = resume_data
+    return data_id
+
+
+def _resume_data_id_to_url(data_id: str) -> str:
+    return f"http://127.0.0.1:{settings.port}/api/v1/resumes/preview-data/{data_id}"
+
+
+def _build_settings_params(body: PdfDownloadRequest) -> str:
+    """Build the template-settings query string shared by the PDF and preview routes."""
+    params = (
+        f"template={body.template}"
+        f"&pageSize={body.page_size}"
+        f"&marginTop={body.margin_top}"
+        f"&marginBottom={body.margin_bottom}"
+        f"&marginLeft={body.margin_left}"
+        f"&marginRight={body.margin_right}"
+        f"&sectionSpacing={body.section_spacing}"
+        f"&itemSpacing={body.item_spacing}"
+        f"&lineHeight={body.line_height}"
+        f"&fontSize={body.font_size}"
+        f"&headerScale={body.header_scale}"
+        f"&headerFont={body.header_font}"
+        f"&bodyFont={body.body_font}"
+        f"&compactMode={str(body.compact_mode).lower()}"
+        f"&showContactIcons={str(body.show_contact_icons).lower()}"
+        f"&accentColor={body.accent_color}"
+    )
+    if body.lang:
+        params = f"{params}&lang={body.lang}"
+    return params
+
+
+def _build_resume_print_url(
+    resume_id: str,
+    body: PdfDownloadRequest,
+    photo_uuid: str | None,
+    data_id: str | None,
+) -> str:
+    """Build the print-route URL the headless browser renders.
+
+    When `data_id` is set, render the transient (live, possibly unsaved) data via
+    the shared `/print/resumes/preview` route; otherwise render the DB-backed
+    `/print/resumes/{id}` route.
+    """
+    params = _build_settings_params(body)
+    if photo_uuid:
+        params = f"{params}&photoUrl={_photo_uuid_to_url(photo_uuid)}"
+    if data_id:
+        return f"{settings.frontend_base_url}/print/resumes/preview?dataId={data_id}&{params}"
+    return f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
+
+
 @router.post("/{resume_id}/pdf")
 async def download_resume_pdf_post(
     resume_id: str,
@@ -1535,57 +1669,76 @@ async def download_resume_pdf_post(
     """Generate a PDF for a resume using headless Chromium (POST variant).
 
     Accepts template settings in the request body to avoid URL length limits
-    when a profile photo (base64) is included.
+    when a profile photo (base64) is included. When `resume_data` is provided the
+    PDF is rendered from those live edits (matching the preview); otherwise it
+    falls back to the saved DB copy.
     """
-    resume = db.get_resume(resume_id)
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
+    if body.resume_data is None:
+        resume = db.get_resume(resume_id)
+        if not resume:
+            raise HTTPException(status_code=404, detail="Resume not found")
 
     photo_uuid: str | None = None
     if body.photo_url:
         photo_uuid = _store_temp_photo(body.photo_url)
+    data_id: str | None = None
+    if body.resume_data is not None:
+        data_id = _store_temp_resume_data(body.resume_data)
 
     try:
-        params = (
-            f"template={body.template}"
-            f"&pageSize={body.page_size}"
-            f"&marginTop={body.margin_top}"
-            f"&marginBottom={body.margin_bottom}"
-            f"&marginLeft={body.margin_left}"
-            f"&marginRight={body.margin_right}"
-            f"&sectionSpacing={body.section_spacing}"
-            f"&itemSpacing={body.item_spacing}"
-            f"&lineHeight={body.line_height}"
-            f"&fontSize={body.font_size}"
-            f"&headerScale={body.header_scale}"
-            f"&headerFont={body.header_font}"
-            f"&bodyFont={body.body_font}"
-            f"&compactMode={str(body.compact_mode).lower()}"
-            f"&showContactIcons={str(body.show_contact_icons).lower()}"
-            f"&accentColor={body.accent_color}"
-        )
-        if body.lang:
-            params = f"{params}&lang={body.lang}"
-        if photo_uuid:
-            params = f"{params}&photoUrl={_photo_uuid_to_url(photo_uuid)}"
-
-        url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
-        pdf_margins = {
-            "top": body.margin_top,
-            "right": body.margin_right,
-            "bottom": body.margin_bottom,
-            "left": body.margin_left,
-        }
+        url = _build_resume_print_url(resume_id, body, photo_uuid, data_id)
+        # Margins are baked into each page's HTML via PageContainer's inset
+        # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+        pdf_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
         try:
-            pdf_bytes = await render_resume_pdf(url, body.page_size, margins=pdf_margins)
+            pdf_bytes = await render_resume_pdf(
+                url, body.page_size, margins=pdf_margins, wait_for_pagination=True
+            )
         except PDFRenderError as e:
             raise HTTPException(status_code=503, detail=str(e))
     finally:
         if photo_uuid:
             temp_photos.pop(photo_uuid, None)
+        if data_id:
+            temp_resume_data.pop(data_id, None)
 
     headers = {"Content-Disposition": f'attachment; filename="resume_{resume_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
+@router.post("/{resume_id}/preview-images")
+async def preview_resume_images(resume_id: str, body: PdfDownloadRequest) -> dict[str, Any]:
+    """Render the live resume content to one PNG per page via headless Chromium.
+
+    Powers the server-rendered preview: the preview displays the exact Chromium
+    layout that produces the downloaded PDF, so the two match page-for-page in
+    any browser. Renders from the live `resume_data` (not the DB) so unsaved
+    edits appear immediately.
+    """
+    if body.resume_data is None:
+        raise HTTPException(status_code=400, detail="resume_data is required for preview")
+
+    photo_uuid: str | None = None
+    if body.photo_url:
+        photo_uuid = _store_temp_photo(body.photo_url)
+    data_id = _store_temp_resume_data(body.resume_data)
+
+    try:
+        url = _build_resume_print_url(resume_id, body, photo_uuid, data_id)
+        try:
+            images = await render_resume_page_images(url)
+        except PDFRenderError as e:
+            logger.error(f"Preview render failed for {resume_id}: {e}")
+            raise HTTPException(
+                status_code=503, detail="Preview rendering failed. Please try again."
+            )
+    finally:
+        if photo_uuid:
+            temp_photos.pop(photo_uuid, None)
+        temp_resume_data.pop(data_id, None)
+
+    pages = [base64.b64encode(img).decode("ascii") for img in images]
+    return {"pages": pages, "count": len(pages)}
 
 
 @router.get("/{resume_id}/pdf")
@@ -1654,13 +1807,9 @@ async def download_resume_pdf(
         params = f"{params}&lang={lang}"
     url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
 
-    # Use the exact margins provided; compact mode only affects spacing.
-    pdf_margins = {
-        "top": marginTop,
-        "right": marginRight,
-        "bottom": marginBottom,
-        "left": marginLeft,
-    }
+    # Margins are baked into each page's HTML via PageContainer's inset
+    # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+    pdf_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
 
     # Render PDF with margins applied to every page
     try:

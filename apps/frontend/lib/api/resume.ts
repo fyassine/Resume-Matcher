@@ -228,13 +228,17 @@ export function getResumePdfUrl(
   return `${API_BASE}/resumes/${encodeURIComponent(normalizedId)}/pdf?${params.toString()}`;
 }
 
-export async function downloadResumePdf(
-  resumeId: string,
+/**
+ * Build the POST body shared by the PDF download and the server-rendered preview.
+ * Including `resumeData` makes the render use the user's live (possibly unsaved)
+ * content so the preview and download match exactly.
+ */
+function buildRenderRequestBody(
   settings?: TemplateSettings,
   locale?: Locale,
-  photoUrl?: string
-): Promise<Blob> {
-  const normalizedId = normalizeResumeId(resumeId);
+  photoUrl?: string,
+  resumeData?: ResumeData
+): Record<string, unknown> {
   const body: Record<string, unknown> = {
     template: settings?.template ?? 'swiss-single',
     page_size: settings?.pageSize ?? 'A4',
@@ -255,6 +259,19 @@ export async function downloadResumePdf(
   };
   if (locale) body.lang = locale;
   if (photoUrl) body.photo_url = photoUrl;
+  if (resumeData) body.resume_data = resumeData;
+  return body;
+}
+
+export async function downloadResumePdf(
+  resumeId: string,
+  settings?: TemplateSettings,
+  locale?: Locale,
+  photoUrl?: string,
+  resumeData?: ResumeData
+): Promise<Blob> {
+  const normalizedId = normalizeResumeId(resumeId);
+  const body = buildRenderRequestBody(settings, locale, photoUrl, resumeData);
 
   const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/pdf`, body);
   if (!res.ok) {
@@ -262,6 +279,35 @@ export async function downloadResumePdf(
     throw new Error(`Failed to download resume (status ${res.status}): ${text}`);
   }
   return await res.blob();
+}
+
+export interface ResumePreviewImages {
+  /** Base64-encoded PNG, one per page, in order. */
+  pages: string[];
+  count: number;
+}
+
+/**
+ * Render the resume to one PNG per page via the backend (headless Chromium) so
+ * the in-app preview matches the downloaded PDF exactly, independent of the
+ * user's browser engine. Sends the live `resumeData` so unsaved edits appear.
+ */
+export async function fetchResumePreviewImages(
+  resumeId: string,
+  resumeData: ResumeData,
+  settings?: TemplateSettings,
+  locale?: Locale,
+  photoUrl?: string
+): Promise<ResumePreviewImages> {
+  const normalizedId = normalizeResumeId(resumeId);
+  const body = buildRenderRequestBody(settings, locale, photoUrl, resumeData);
+
+  const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/preview-images`, body);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to render preview (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as ResumePreviewImages;
 }
 
 /** Deletes a resume by ID */

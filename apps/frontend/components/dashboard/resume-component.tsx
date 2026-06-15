@@ -4,6 +4,7 @@ import {
   ResumeTwoColumn,
   ResumeModern,
   ResumeModernTwoColumn,
+  ResumeCompactSidebar,
 } from '@/components/resume';
 import {
   type TemplateSettings,
@@ -66,8 +67,14 @@ export interface Hobby {
   description?: string[];
 }
 
+export interface SkillCategory {
+  name: string;
+  skills: string[];
+}
+
 export interface AdditionalInfo {
   technicalSkills?: string[];
+  skillCategories?: SkillCategory[];
   languages?: string[];
   certificationsTraining?: string[];
   awards?: string[];
@@ -161,6 +168,8 @@ interface ResumeProps {
  * - swiss-two-column: Two-column layout with experience sidebar
  * - modern: Single-column with user-selectable accent colors
  * - modern-two-column: Two-column layout with modern colorful accents
+ * - compact-sidebar: Experience + education main column; skills, languages,
+ *   projects and hobbies in a compact sidebar
  */
 const Resume: React.FC<ResumeProps> = ({
   resumeData,
@@ -219,6 +228,13 @@ const Resume: React.FC<ResumeProps> = ({
           showContactIcons={mergedSettings.showContactIcons}
           sectionHeadings={sectionHeadings}
           fallbackLabels={fallbackLabels}
+        />
+      )}
+      {mergedSettings.template === 'compact-sidebar' && (
+        <ResumeCompactSidebar
+          data={resumeData}
+          showContactIcons={mergedSettings.showContactIcons}
+          sectionHeadings={sectionHeadings}
         />
       )}
     </div>

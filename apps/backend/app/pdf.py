@@ -6,7 +6,7 @@ import asyncio
 import os
 import sys
 from pathlib import Path
-from typing import Awaitable, NoReturn, Optional
+from typing import Awaitable, NoReturn, Optional, TypeVar
 
 from playwright.async_api import (
     Browser,
@@ -28,6 +28,8 @@ _browser: Optional[Browser] = None
 _init_lock = asyncio.Lock()  # Lock to prevent race condition during initialization
 _subprocess_lock = asyncio.Lock()
 _subprocess_supported = True
+
+_T = TypeVar("_T")
 
 
 async def init_pdf_renderer() -> None:
@@ -126,16 +128,39 @@ async def _launch_browser(playwright: Playwright) -> Browser:
         return await playwright.chromium.launch(executable_path=fallback_executable)
 
 
+# Signal set by <PrintPaginatedResume> once JS pagination has committed the page
+# elements to the DOM. Resume renders wait for this so the captured output
+# reflects the final page breaks (cover letters don't paginate this way, so the
+# wait is opt-in).
+_PAGINATION_READY_SELECTOR = '[data-pagination-ready="true"]'
+_PAGE_SELECTOR = "[data-resume-page]"
+_PAGINATION_READY_TIMEOUT_MS = 20000
+
+
+async def _navigate_and_wait(
+    page: Page,
+    url: str,
+    selector: str,
+    wait_for_pagination: bool,
+) -> None:
+    await page.goto(url, wait_until="networkidle")
+    await page.wait_for_selector(selector)
+    await page.evaluate("document.fonts.ready")
+    if wait_for_pagination:
+        await page.wait_for_selector(
+            _PAGINATION_READY_SELECTOR, timeout=_PAGINATION_READY_TIMEOUT_MS
+        )
+
+
 async def _render_page_to_pdf(
     page: Page,
     url: str,
     selector: str,
     pdf_format: str,
     pdf_margins: dict,
+    wait_for_pagination: bool = False,
 ) -> bytes:
-    await page.goto(url, wait_until="networkidle")
-    await page.wait_for_selector(selector)
-    await page.evaluate("document.fonts.ready")
+    await _navigate_and_wait(page, url, selector, wait_for_pagination)
     return await page.pdf(
         format=pdf_format,
         print_background=True,
@@ -149,15 +174,53 @@ async def _render_with_browser(
     selector: str,
     pdf_format: str,
     pdf_margins: dict,
+    wait_for_pagination: bool = False,
 ) -> bytes:
     page: Page = await browser.new_page(device_scale_factor=2)
     try:
-        return await _render_page_to_pdf(page, url, selector, pdf_format, pdf_margins)
+        return await _render_page_to_pdf(
+            page, url, selector, pdf_format, pdf_margins, wait_for_pagination
+        )
     finally:
         await page.close()
 
 
-def _run_in_new_loop(coro: Awaitable[bytes]) -> bytes:
+async def _render_page_to_images(page: Page, url: str, selector: str) -> list[bytes]:
+    await _navigate_and_wait(page, url, selector, wait_for_pagination=True)
+    handles = await page.query_selector_all(_PAGE_SELECTOR)
+    images: list[bytes] = []
+    for handle in handles:
+        images.append(await handle.screenshot(type="png"))
+    return images
+
+
+async def _render_images_with_browser(
+    browser: Browser, url: str, selector: str
+) -> list[bytes]:
+    page: Page = await browser.new_page(device_scale_factor=2)
+    try:
+        return await _render_page_to_images(page, url, selector)
+    finally:
+        await page.close()
+
+
+def _render_resume_images_sync(url: str, selector: str) -> list[bytes]:
+    async def _run() -> list[bytes]:
+        async with async_playwright() as playwright:
+            browser = await _launch_browser(playwright)
+            try:
+                return await _render_images_with_browser(browser, url, selector)
+            finally:
+                await browser.close()
+
+    return _run_in_new_loop(_run())
+
+
+async def _render_resume_images_in_thread(url: str, selector: str) -> list[bytes]:
+    return await asyncio.to_thread(_render_resume_images_sync, url, selector)
+
+
+def _run_in_new_loop(coro: Awaitable[_T]) -> _T:
     if sys.platform == "win32":
         from asyncio.windows_events import ProactorEventLoop
 
@@ -181,13 +244,14 @@ def _render_resume_pdf_sync(
     selector: str,
     pdf_format: str,
     pdf_margins: dict,
+    wait_for_pagination: bool,
 ) -> bytes:
     async def _run() -> bytes:
         async with async_playwright() as playwright:
             browser = await _launch_browser(playwright)
             try:
                 return await _render_with_browser(
-                    browser, url, selector, pdf_format, pdf_margins
+                    browser, url, selector, pdf_format, pdf_margins, wait_for_pagination
                 )
             finally:
                 await browser.close()
@@ -200,9 +264,10 @@ async def _render_resume_pdf_in_thread(
     selector: str,
     pdf_format: str,
     pdf_margins: dict,
+    wait_for_pagination: bool,
 ) -> bytes:
     return await asyncio.to_thread(
-        _render_resume_pdf_sync, url, selector, pdf_format, pdf_margins
+        _render_resume_pdf_sync, url, selector, pdf_format, pdf_margins, wait_for_pagination
     )
 
 
@@ -253,6 +318,7 @@ async def render_resume_pdf(
     page_size: str = "A4",
     selector: str = ".resume-print",
     margins: Optional[dict] = None,
+    wait_for_pagination: bool = False,
 ) -> bytes:
     """Render a URL to PDF bytes.
 
@@ -261,6 +327,9 @@ async def render_resume_pdf(
         page_size: Page size format - "A4" or "LETTER"
         selector: CSS selector to wait for before rendering (default: ".resume-print")
         margins: Page margins dict with top/right/bottom/left in mm (applied to every page)
+        wait_for_pagination: Wait for <PrintPaginatedResume>'s pagination-ready
+            signal before capturing. Enable for resume renders; leave off for
+            cover letters (which don't emit the signal).
 
     Note:
         Margins are applied via Playwright's PDF margins, ensuring they appear
@@ -273,7 +342,9 @@ async def render_resume_pdf(
 
     if _browser is not None:
         try:
-            return await _render_with_browser(_browser, url, selector, pdf_format, pdf_margins)
+            return await _render_with_browser(
+                _browser, url, selector, pdf_format, pdf_margins, wait_for_pagination
+            )
         except PlaywrightError as e:
             _raise_playwright_error(e, url)
 
@@ -296,7 +367,7 @@ async def render_resume_pdf(
     if not subprocess_supported:
         try:
             return await _render_resume_pdf_in_thread(
-                url, selector, pdf_format, pdf_margins
+                url, selector, pdf_format, pdf_margins, wait_for_pagination
             )
         except PlaywrightError as e:
             _raise_playwright_error(e, url)
@@ -305,6 +376,64 @@ async def render_resume_pdf(
         raise PDFRenderError("PDF renderer failed to initialize.")
 
     try:
-        return await _render_with_browser(_browser, url, selector, pdf_format, pdf_margins)
+        return await _render_with_browser(
+            _browser, url, selector, pdf_format, pdf_margins, wait_for_pagination
+        )
+    except PlaywrightError as e:
+        _raise_playwright_error(e, url)
+
+
+async def render_resume_page_images(
+    url: str,
+    selector: str = ".resume-print",
+) -> list[bytes]:
+    """Render a paginated resume print route to one PNG per page.
+
+    Used by the server-rendered preview: it captures the exact Chromium layout
+    (the same engine that produces the downloaded PDF), so the preview matches
+    the PDF page-for-page regardless of the user's browser.
+
+    Args:
+        url: The print route URL to render.
+        selector: CSS selector to wait for before capturing.
+
+    Returns:
+        A list of PNG byte strings, one per resume page, in order.
+    """
+    global _subprocess_supported
+
+    if _browser is not None:
+        try:
+            return await _render_images_with_browser(_browser, url, selector)
+        except PlaywrightError as e:
+            _raise_playwright_error(e, url)
+
+    async with _subprocess_lock:
+        subprocess_supported = _subprocess_supported
+        if subprocess_supported and not _loop_supports_subprocess():
+            _subprocess_supported = False
+            subprocess_supported = False
+
+    if subprocess_supported:
+        try:
+            await init_pdf_renderer()
+        except NotImplementedError:
+            async with _subprocess_lock:
+                _subprocess_supported = False
+            subprocess_supported = False
+        except PlaywrightError as e:
+            _raise_playwright_error(e, url)
+
+    if not subprocess_supported:
+        try:
+            return await _render_resume_images_in_thread(url, selector)
+        except PlaywrightError as e:
+            _raise_playwright_error(e, url)
+
+    if _browser is None:
+        raise PDFRenderError("PDF renderer failed to initialize.")
+
+    try:
+        return await _render_images_with_browser(_browser, url, selector)
     except PlaywrightError as e:
         _raise_playwright_error(e, url)

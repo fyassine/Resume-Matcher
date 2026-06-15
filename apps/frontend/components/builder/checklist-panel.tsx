@@ -46,16 +46,17 @@ export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({
 }) => {
   const sectionIds = useMemo(() => sections.map((s) => s.id), [sections]);
 
+  // Initialize state WITHOUT reading localStorage so the server-rendered HTML
+  // and the first client render match (avoids a hydration mismatch). The
+  // persisted state is loaded from localStorage in the mount effect below.
   const [completed, setCompleted] = useState<Set<string>>(() => {
-    const stored = readStoredCompleted(storageKey);
-    const seedList = stored ?? initialCompleted ?? [];
+    const seedList = initialCompleted ?? [];
     const validIds = seedList.filter((id) => sectionIds.includes(id));
     return new Set(validIds);
   });
 
   const [currentStep, setCurrentStep] = useState<number>(() => {
-    const stored = readStoredCompleted(storageKey);
-    const seedList = stored ?? initialCompleted ?? [];
+    const seedList = initialCompleted ?? [];
     if (typeof startStep === 'number') return Math.min(startStep, sections.length - 1);
     if (startStepResolver) {
       const resolved = startStepResolver(seedList.filter((id) => sectionIds.includes(id)));
@@ -64,10 +65,15 @@ export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({
     return 0;
   });
 
-  // Reload when storageKey changes (e.g., switching resumes without unmount)
+  // Load persisted state from localStorage after mount, and reload when the
+  // storageKey changes (e.g., switching resumes without unmount). Running this
+  // post-mount (rather than in the useState initializers) keeps SSR/first-paint
+  // deterministic and avoids a hydration mismatch.
+  const hasHydrated = useRef(false);
   const lastStorageKey = useRef<string | undefined>(storageKey);
   useEffect(() => {
-    if (lastStorageKey.current === storageKey) return;
+    if (hasHydrated.current && lastStorageKey.current === storageKey) return;
+    hasHydrated.current = true;
     lastStorageKey.current = storageKey;
     const stored = readStoredCompleted(storageKey);
     const seedList = stored ?? initialCompleted ?? [];

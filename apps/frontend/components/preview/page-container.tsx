@@ -14,6 +14,7 @@ interface PageContainerProps {
   children: React.ReactNode;
   contentOffset?: number; // Where this page's content starts (in px)
   contentEnd?: number; // Where this page's content ends (in px)
+  printMode?: boolean; // When true, suppress preview-only chrome (border/shadow)
 }
 
 /**
@@ -32,6 +33,7 @@ export function PageContainer({
   children,
   contentOffset = 0,
   contentEnd,
+  printMode = false,
 }: PageContainerProps) {
   const pageDims = PAGE_DIMENSIONS[pageSize];
   const pageWidthPx = mmToPx(pageDims.width);
@@ -55,12 +57,12 @@ export function PageContainer({
     <div className="relative flex flex-col items-center">
       {/* Page wrapper with scale transform */}
       <div
-        className="relative bg-white border-2 border-black shadow-sw-card origin-top"
+        className={`relative bg-white origin-top ${printMode ? '' : 'border-2 border-black shadow-sw-card'}`}
         style={{
           width: pageWidthPx,
           height: pageHeightPx,
           transform: `scale(${scale})`,
-          marginBottom: `${pageHeightPx * scale - pageHeightPx + 16}px`,
+          marginBottom: printMode ? 0 : `${pageHeightPx * scale - pageHeightPx + 16}px`,
         }}
       >
         {/* Margin guides overlay */}

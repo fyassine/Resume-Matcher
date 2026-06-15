@@ -142,6 +142,10 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
         name: t('builder.formatting.templates.modernTwoColumn.name'),
         description: t('builder.formatting.templates.modernTwoColumn.description'),
       },
+      'compact-sidebar': {
+        name: t('builder.formatting.templates.compactSidebar.name'),
+        description: t('builder.formatting.templates.compactSidebar.description'),
+      },
     }),
     [t]
   );

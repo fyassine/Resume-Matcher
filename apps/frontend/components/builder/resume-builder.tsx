@@ -28,7 +28,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useResumePreview } from '@/components/common/resume_previewer_context';
-import { PaginatedPreview } from '@/components/preview';
+import { ServerRenderedPreview } from '@/components/preview';
 import {
   downloadResumePdf,
   downloadCoverLetterPdf,
@@ -50,7 +50,6 @@ import { RegenerateWizard } from './regenerate-wizard';
 import { useRegenerateWizard } from '@/hooks/use-regenerate-wizard';
 import { useTranslations } from '@/lib/i18n';
 import { type TemplateSettings, DEFAULT_TEMPLATE_SETTINGS } from '@/lib/types/template-settings';
-import { withLocalizedDefaultSections } from '@/lib/utils/section-helpers';
 import { useLanguage } from '@/lib/context/language-context';
 import { buildResumeFilename, downloadBlobAsFile, openUrlInNewTab } from '@/lib/utils/download';
 import type { RegenerateItemInput } from '@/lib/api/enrichment';
@@ -289,15 +288,6 @@ const ResumeBuilderContent = () => {
     if (typeof window === 'undefined') return null;
     return localStorage.getItem('profile_photo');
   }, []);
-
-  const localizedResumeDataForPreview = useMemo(() => {
-    const base = withLocalizedDefaultSections(resumeData, t);
-    if (!profilePhotoForPreview) return base;
-    return {
-      ...base,
-      personalInfo: { ...base.personalInfo, photoUrl: profilePhotoForPreview },
-    };
-  }, [resumeData, t, profilePhotoForPreview]);
 
   // Load template settings from localStorage on mount
   useEffect(() => {
@@ -656,7 +646,8 @@ const ResumeBuilderContent = () => {
         resumeId,
         templateSettings,
         uiLanguage,
-        profilePhoto ?? undefined
+        profilePhoto ?? undefined,
+        resumeData
       );
       const userName = resumeData.personalInfo?.name?.trim() || null;
       const targetCompany =
@@ -1263,12 +1254,15 @@ const ResumeBuilderContent = () => {
                 </div>
               )}
 
-              {/* Resume Preview */}
-              {activeTab === 'resume' && (
-                <PaginatedPreview
-                  resumeData={localizedResumeDataForPreview}
+              {/* Resume Preview — server-rendered (headless Chromium) so it
+                  matches the downloaded PDF exactly in any browser. */}
+              {activeTab === 'resume' && resumeId && (
+                <ServerRenderedPreview
+                  resumeId={resumeId}
+                  resumeData={resumeData}
                   settings={templateSettings}
-                  initialZoom={1.05}
+                  locale={uiLanguage}
+                  photoUrl={profilePhotoForPreview ?? undefined}
                 />
               )}
 

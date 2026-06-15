@@ -127,6 +127,14 @@
     },
     "additionalForm": {
       "instructions": "Enter items separated by new lines (press Enter for each item).",
+      "skillsHeading": "Skill Categories",
+      "skillsHint": "Group skills into categories (e.g. Machine Learning, Backend). Leave a single category for a flat list.",
+      "addCategory": "Add Category",
+      "addFirstCategory": "Add First Category",
+      "noCategories": "No skill categories yet.",
+      "categoryName": "Category Name",
+      "categoryNamePlaceholder": "Machine Learning",
+      "removeCategory": "Remove category",
       "placeholders": {
         "technicalSkills": "React\nTypeScript\nNode.js",
         "languages": "English\nSpanish",
@@ -386,6 +394,10 @@
         "modernTwoColumn": {
           "name": "Modern Two Column",
           "description": "Two-column layout with modern colorful accents and themes"
+        },
+        "compactSidebar": {
+          "name": "Compact Sidebar",
+          "description": "Experience and education in the main column; skills, languages, projects and hobbies in a compact sidebar"
         }
       },
       "accentColor": "Accent Color",
@@ -771,7 +783,10 @@
     "pageCountSingular": "{count} page",
     "pageCountPlural": "{count} pages",
     "zoomIn": "Zoom in",
-    "zoomOut": "Zoom out"
+    "zoomOut": "Zoom out",
+    "rendering": "Rendering preview...",
+    "renderError": "Couldn't render the preview.",
+    "retry": "Retry"
   },
   "resume": {
     "personalInfo": {
