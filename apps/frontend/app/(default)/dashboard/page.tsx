@@ -51,6 +51,7 @@ export default function DashboardPage() {
   const [companyFilter, setCompanyFilter] = useState<string>('__all__');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | '__all__'>('__all__');
   const [isExporting, setIsExporting] = useState(false);
+  const [backupPending, setBackupPending] = useState(false);
   const router = useRouter();
 
   // Status cache for optimistic counter updates and LLM status check
@@ -73,6 +74,18 @@ export default function DashboardPage() {
     if (stored) setProfilePhoto(stored);
   }, []);
 
+  // Track whether a backup export is pending (set by builder after save)
+  useEffect(() => {
+    setBackupPending(localStorage.getItem('backup_pending') === 'true');
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'backup_pending') {
+        setBackupPending(e.newValue === 'true');
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -81,21 +94,52 @@ export default function DashboardPage() {
       const src = ev.target?.result as string;
       const img = new Image();
       img.onload = () => {
-        // Render at 3x the display size for sharp output on HiDPI screens
-        // and crisp PDF embedding. Cap at the source size to avoid upscaling.
-        const targetSize = Math.min(330, Math.min(img.width, img.height));
+        // The photo is stored as-is (no cropping) so its aspect ratio is up to
+        // the user — templates that want a square avatar object-fit:cover it at
+        // render time. Downscale only (never upscale a small upload) so the
+        // longest edge is at most 800px: enough for print at the sizes templates
+        // render the photo, while keeping the stored data URL small.
+        const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+
+        // Draw the full image to a scratch canvas, then progressively halve down
+        // to the target. A single large-ratio canvas downscale aliases fine
+        // textures (e.g. a fabric weave) into moiré; halving in <=2x steps lets
+        // the browser anti-alias cleanly at each step.
+        let current = document.createElement('canvas');
+        current.width = img.width;
+        current.height = img.height;
+        const sctx = current.getContext('2d');
+        if (!sctx) return;
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.drawImage(img, 0, 0);
+
+        while (current.width > targetW * 2) {
+          const nextW = Math.max(targetW, Math.round(current.width / 2));
+          const nextH = Math.max(targetH, Math.round(current.height / 2));
+          const next = document.createElement('canvas');
+          next.width = nextW;
+          next.height = nextH;
+          const nctx = next.getContext('2d');
+          if (!nctx) return;
+          nctx.imageSmoothingEnabled = true;
+          nctx.imageSmoothingQuality = 'high';
+          nctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, nextW, nextH);
+          current = next;
+        }
+
         const canvas = document.createElement('canvas');
-        canvas.width = targetSize;
-        canvas.height = targetSize;
+        canvas.width = targetW;
+        canvas.height = targetH;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        const size = Math.min(img.width, img.height);
-        const sx = (img.width - size) / 2;
-        const sy = (img.height - size) / 2;
-        ctx.drawImage(img, sx, sy, size, size, 0, 0, targetSize, targetSize);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        ctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, targetW, targetH);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
         localStorage.setItem('profile_photo', dataUrl);
         setProfilePhoto(dataUrl);
       };
@@ -182,6 +226,8 @@ export default function DashboardPage() {
       if (blob) {
         const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
         downloadBlobAsFile(blob, `applications_${ts}.zip`);
+        localStorage.removeItem('backup_pending');
+        setBackupPending(false);
       }
     } catch (err) {
       console.error('Export failed:', err);
@@ -498,9 +544,11 @@ export default function DashboardPage() {
         <div className="flex flex-col gap-2">
           <h2 className="font-mono text-xs font-bold uppercase tracking-wider">Profile Photo</h2>
           <p className="font-mono text-xs text-steel-grey leading-relaxed">
-            Used in your resume header across all templates.
+            Used across all resume templates and shown as-is — not cropped — so the photo&apos;s
+            shape is up to you.
             <br />
-            Recommended: square image, min 110×110 px.
+            Recommended: portrait, 3:4 ratio (e.g. 600×800 px, up to 900×1200 px for print), JPG or
+            PNG, head centered on a plain background.
           </p>
           <div className="flex items-center gap-2 mt-1">
             <input
@@ -576,13 +624,13 @@ export default function DashboardPage() {
                     <option value="applied">Applied</option>
                   </select>
                   <Button
-                    variant="success"
+                    variant={backupPending ? 'destructive' : 'success'}
                     onClick={handleExportAll}
                     disabled={isExporting}
                     className="h-10 rounded-none font-mono text-xs uppercase"
                   >
                     {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                    {isExporting ? 'Exporting…' : 'Export All'}
+                    {isExporting ? 'Exporting…' : backupPending ? 'Backup Pending' : 'Export All'}
                   </Button>
                 </div>
               </div>

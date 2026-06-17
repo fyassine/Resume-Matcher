@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronRight,
   Briefcase,
+  FlaskConical,
   FolderKanban,
   Lightbulb,
 } from 'lucide-react';
@@ -91,6 +92,8 @@ export const RegenerateDiffPreview: React.FC<RegenerateDiffPreviewProps> = ({
     switch (itemType) {
       case 'experience':
         return <Briefcase className="w-4 h-4" />;
+      case 'research':
+        return <FlaskConical className="w-4 h-4" />;
       case 'project':
         return <FolderKanban className="w-4 h-4" />;
       case 'skills':

@@ -165,6 +165,8 @@ async def _render_page_to_pdf(
         format=pdf_format,
         print_background=True,
         margin=pdf_margins,
+        tagged=True,  # embed a structure tree so PDFs carry a logical reading order (ATS)
+        outline=True,  # generate document bookmarks from the heading hierarchy
     )
 
 

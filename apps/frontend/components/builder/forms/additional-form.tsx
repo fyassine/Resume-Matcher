@@ -40,10 +40,6 @@ function htmlToArray(html: string): string[] {
 export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }) => {
   const { t } = useTranslations();
 
-  const handleChange = (field: keyof AdditionalInfo, html: string) => {
-    onChange({ ...data, [field]: htmlToArray(html) });
-  };
-
   // Derive the categories view. If no categories exist yet but flat skills do,
   // seed a single category so existing resumes migrate without data loss.
   const categories: SkillCategory[] =
@@ -158,54 +154,6 @@ export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }
             ))}
           </div>
         )}
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="space-y-2">
-          <Label
-            htmlFor="languages"
-            className="font-mono text-xs uppercase tracking-wider text-steel-grey"
-          >
-            {t('resume.sections.languages')}
-          </Label>
-          <RichTextEditor
-            value={arrayToHtml(data.languages)}
-            onChange={(html) => handleChange('languages', html)}
-            placeholder={t('builder.additionalForm.placeholders.languages')}
-            minHeight="120px"
-            preserveHtml
-          />
-        </div>
-        <div className="space-y-2">
-          <Label
-            htmlFor="certifications"
-            className="font-mono text-xs uppercase tracking-wider text-steel-grey"
-          >
-            {t('resume.sections.certifications')}
-          </Label>
-          <RichTextEditor
-            value={arrayToHtml(data.certificationsTraining)}
-            onChange={(html) => handleChange('certificationsTraining', html)}
-            placeholder={t('builder.additionalForm.placeholders.certifications')}
-            minHeight="120px"
-            preserveHtml
-          />
-        </div>
-        <div className="space-y-2">
-          <Label
-            htmlFor="awards"
-            className="font-mono text-xs uppercase tracking-wider text-steel-grey"
-          >
-            {t('resume.sections.awards')}
-          </Label>
-          <RichTextEditor
-            value={arrayToHtml(data.awards)}
-            onChange={(html) => handleChange('awards', html)}
-            placeholder={t('builder.additionalForm.placeholders.awards')}
-            minHeight="120px"
-            preserveHtml
-          />
-        </div>
       </div>
     </div>
   );

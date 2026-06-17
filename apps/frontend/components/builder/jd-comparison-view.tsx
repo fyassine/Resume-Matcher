@@ -57,6 +57,12 @@ export function JDComparisonView({
       exp.description?.forEach((d) => parts.push(d));
     });
 
+    resumeData.research?.forEach((item) => {
+      if (item.title) parts.push(item.title);
+      if (item.company) parts.push(item.company);
+      item.description?.forEach((d) => parts.push(d));
+    });
+
     resumeData.education?.forEach((edu) => {
       if (edu.degree) parts.push(edu.degree);
       if (edu.institution) parts.push(edu.institution);

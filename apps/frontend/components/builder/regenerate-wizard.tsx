@@ -25,6 +25,7 @@ interface RegenerateWizardProps {
 
   // Data from resume
   experienceItems: RegenerateItemInput[];
+  researchItems: RegenerateItemInput[];
   projectItems: RegenerateItemInput[];
   skillsItem: RegenerateItemInput | null;
 
@@ -66,6 +67,7 @@ export const RegenerateWizard: React.FC<RegenerateWizardProps> = ({
   step,
   onStepChange,
   experienceItems,
+  researchItems,
   projectItems,
   skillsItem,
   selectedItems,
@@ -125,6 +127,7 @@ export const RegenerateWizard: React.FC<RegenerateWizardProps> = ({
         open={isSelectDialogOpen}
         onOpenChange={handleSelectDialogClose}
         experienceItems={experienceItems}
+        researchItems={researchItems}
         projectItems={projectItems}
         skillsItem={skillsItem}
         selectedItems={selectedItems}

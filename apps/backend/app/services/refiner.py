@@ -542,6 +542,29 @@ def validate_master_alignment(
                 )
             )
 
+    # Check research institutions (stored in the same "company" field; should not add new ones)
+    tailored_research = set(
+        item.get("company", "").lower()
+        for item in tailored.get("research", [])
+        if isinstance(item, dict)
+    )
+    master_research = set(
+        item.get("company", "").lower()
+        for item in master.get("research", [])
+        if isinstance(item, dict)
+    )
+
+    for institution in tailored_research - master_research:
+        if institution:  # Skip empty strings
+            violations.append(
+                AlignmentViolation(
+                    field_path="research",
+                    violation_type="fabricated_company",
+                    value=institution,
+                    severity="critical",
+                )
+            )
+
     is_aligned = len([v for v in violations if v.severity == "critical"]) == 0
     confidence = 1.0 - (len(violations) * 0.1)  # Decrease confidence per violation
 
@@ -821,6 +844,15 @@ def _extract_all_text_cached(data_json: str) -> str:
             parts.append(str(exp.get("title", "")))
             parts.append(str(exp.get("company", "")))
             desc = exp.get("description", [])
+            if isinstance(desc, list):
+                parts.extend(str(d) for d in desc)
+
+    # Research
+    for item in data.get("research", []):
+        if isinstance(item, dict):
+            parts.append(str(item.get("title", "")))
+            parts.append(str(item.get("company", "")))
+            desc = item.get("description", [])
             if isinstance(desc, list):
                 parts.extend(str(d) for d in desc)
 

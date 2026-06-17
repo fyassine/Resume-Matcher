@@ -35,6 +35,7 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
     personalInfo,
     summary,
     workExperience,
+    research,
     education,
     personalProjects,
     hobbies,
@@ -129,6 +130,88 @@ export const ResumeModern: React.FC<ResumeModernProps> = ({
             <h3 className={styles['section-title-accent']}>{section.displayName}</h3>
             <div className={baseStyles['resume-items']}>
               {workExperience.map((exp) => (
+                <div key={exp.id} className={baseStyles['resume-item']}>
+                  <div
+                    className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <h4 className={`${baseStyles['resume-item-title']} min-w-0`}>{exp.title}</h4>
+                      {(exp.github || exp.website) && (
+                        <span className="flex gap-1.5 shrink-0">
+                          {exp.github && (
+                            <a
+                              href={
+                                exp.github.startsWith('http') ? exp.github : `https://${exp.github}`
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={baseStyles['resume-link-pill']}
+                            >
+                              <Github size={10} />
+                              {exp.github
+                                .replace(/^https?:\/\//, '')
+                                .replace(/^www\./, '')
+                                .replace(/\/$/, '')}
+                            </a>
+                          )}
+                          {exp.website && (
+                            <a
+                              href={
+                                exp.website.startsWith('http')
+                                  ? exp.website
+                                  : `https://${exp.website}`
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={baseStyles['resume-link-pill']}
+                            >
+                              <ExternalLink size={10} />
+                              {exp.website
+                                .replace(/^https?:\/\//, '')
+                                .replace(/^www\./, '')
+                                .replace(/\/$/, '')}
+                            </a>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <span className={`${baseStyles['resume-date']} ml-4 shrink-0`}>
+                      {formatDateRange(exp.years)}
+                    </span>
+                  </div>
+                  <div
+                    className={`flex justify-between items-center ${baseStyles['resume-row']} ${baseStyles['resume-item-subtitle']}`}
+                  >
+                    <span>{exp.company}</span>
+                    {exp.location && <span>{exp.location}</span>}
+                  </div>
+                  {exp.description && exp.description.length > 0 && (
+                    <ul
+                      className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-sm']}`}
+                    >
+                      {exp.description.map((desc, index) => (
+                        <li key={index} className="flex">
+                          <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+                          <span>
+                            <SafeHtml html={desc} />
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+
+      case 'research':
+        if (!research || research.length === 0) return null;
+        return (
+          <div key={section.id} className={baseStyles['resume-section']}>
+            <h3 className={styles['section-title-accent']}>{section.displayName}</h3>
+            <div className={baseStyles['resume-items']}>
+              {research.map((exp) => (
                 <div key={exp.id} className={baseStyles['resume-item']}>
                   <div
                     className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
@@ -515,12 +598,7 @@ const AdditionalSection: React.FC<{
 }> = ({ additional, displayName = 'Skills & Awards', labels }) => {
   if (!additional) return null;
 
-  const {
-    technicalSkills = [],
-    languages = [],
-    certificationsTraining = [],
-    awards = [],
-  } = additional;
+  const { technicalSkills = [] } = additional;
 
   const mergedLabels: AdditionalSectionLabels = {
     technicalSkills: labels?.technicalSkills ?? 'Technical Skills:',
@@ -529,11 +607,7 @@ const AdditionalSection: React.FC<{
     awards: labels?.awards ?? 'Awards:',
   };
 
-  const hasContent =
-    technicalSkills.length > 0 ||
-    languages.length > 0 ||
-    certificationsTraining.length > 0 ||
-    awards.length > 0;
+  const hasContent = technicalSkills.length > 0;
 
   if (!hasContent) return null;
 
@@ -545,24 +619,6 @@ const AdditionalSection: React.FC<{
           <div className="flex">
             <span className="font-bold w-32 shrink-0">{mergedLabels.technicalSkills}</span>
             <SafeHtml html={technicalSkills.join(', ')} />
-          </div>
-        )}
-        {languages.length > 0 && (
-          <div className="flex">
-            <span className="font-bold w-32 shrink-0">{mergedLabels.languages}</span>
-            <SafeHtml html={languages.join(', ')} />
-          </div>
-        )}
-        {certificationsTraining.length > 0 && (
-          <div className="flex">
-            <span className="font-bold w-32 shrink-0">{mergedLabels.certifications}</span>
-            <SafeHtml html={certificationsTraining.join(', ')} />
-          </div>
-        )}
-        {awards.length > 0 && (
-          <div className="flex">
-            <span className="font-bold w-32 shrink-0">{mergedLabels.awards}</span>
-            <SafeHtml html={awards.join(', ')} />
           </div>
         )}
       </div>

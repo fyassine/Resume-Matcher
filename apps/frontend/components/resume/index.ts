@@ -3,3 +3,5 @@ export { ResumeTwoColumn } from './resume-two-column';
 export { ResumeModern } from './resume-modern';
 export { ResumeModernTwoColumn } from './resume-modern-two-column';
 export { ResumeCompactSidebar } from './resume-compact-sidebar';
+export { ResumeModernSidebar } from './resume-modern-sidebar';
+export { ResumeModernSidebarAts } from './resume-modern-sidebar-ats';

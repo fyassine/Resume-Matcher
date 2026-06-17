@@ -12,6 +12,7 @@ import baseStyles from './styles/_base.module.css';
 interface DynamicResumeSectionProps {
   sectionMeta: SectionMeta;
   resumeData: ResumeData;
+  titleClass?: string;
 }
 
 /**
@@ -23,6 +24,7 @@ interface DynamicResumeSectionProps {
 export const DynamicResumeSection: React.FC<DynamicResumeSectionProps> = ({
   sectionMeta,
   resumeData,
+  titleClass,
 }) => {
   // Get the custom section data
   const customSection = resumeData.customSections?.[sectionMeta.key];
@@ -47,7 +49,9 @@ export const DynamicResumeSection: React.FC<DynamicResumeSectionProps> = ({
 
   return (
     <div className={baseStyles['resume-section']}>
-      <h3 className={baseStyles['resume-section-title']}>{sectionMeta.displayName}</h3>
+      <h3 className={titleClass ?? baseStyles['resume-section-title']}>
+        {sectionMeta.displayName}
+      </h3>
       {renderContent(sectionMeta.sectionType, customSection)}
     </div>
   );
@@ -75,7 +79,11 @@ function renderContent(sectionType: SectionMeta['sectionType'], customSection: C
 const TextSectionContent: React.FC<{ text: string }> = ({ text }) => {
   if (!text.trim()) return null;
 
-  return <p className={`text-justify ${baseStyles['resume-text']}`}>{text}</p>;
+  return (
+    <div className={`text-justify ${baseStyles['resume-text']}`}>
+      <SafeHtml html={text} />
+    </div>
+  );
 };
 
 /**

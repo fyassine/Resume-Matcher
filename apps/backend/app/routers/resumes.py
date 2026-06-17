@@ -195,7 +195,7 @@ def _restore_original_dates(
 
     result = copy.deepcopy(improved_data)
 
-    for section_key in ("workExperience", "education", "personalProjects"):
+    for section_key in ("workExperience", "research", "education", "personalProjects"):
         orig_entries = original_data.get(section_key, [])
         result_entries = result.get(section_key, [])
         for idx, orig_entry in enumerate(orig_entries):
@@ -597,13 +597,20 @@ class PdfDownloadRequest(BaseModel):
     section_spacing: int = 3
     item_spacing: int = 2
     line_height: int = 3
-    font_size: int = 3
+    font_size: int = 5
     header_scale: int = 3
     header_font: str = "serif"
     body_font: str = "sans-serif"
     compact_mode: bool = False
     show_contact_icons: bool = False
     accent_color: str = "blue"
+    compact_project_links: bool = False
+    # Sidebar (right column) overrides — Compact Sidebar template.
+    sidebar_section_spacing: int = 3
+    sidebar_item_spacing: int = 2
+    sidebar_line_height: int = 3
+    sidebar_font_size: int = 5
+    sidebar_header_scale: int = 3
     lang: str | None = None
     photo_url: str | None = None
     # Live (possibly unsaved) resume content. When present, the render uses this
@@ -1635,6 +1642,12 @@ def _build_settings_params(body: PdfDownloadRequest) -> str:
         f"&compactMode={str(body.compact_mode).lower()}"
         f"&showContactIcons={str(body.show_contact_icons).lower()}"
         f"&accentColor={body.accent_color}"
+        f"&compactProjectLinks={str(body.compact_project_links).lower()}"
+        f"&sidebarSectionSpacing={body.sidebar_section_spacing}"
+        f"&sidebarItemSpacing={body.sidebar_item_spacing}"
+        f"&sidebarLineHeight={body.sidebar_line_height}"
+        f"&sidebarFontSize={body.sidebar_font_size}"
+        f"&sidebarHeaderScale={body.sidebar_header_scale}"
     )
     if body.lang:
         params = f"{params}&lang={body.lang}"
@@ -1753,13 +1766,19 @@ async def download_resume_pdf(
     sectionSpacing: int = Query(3, ge=1, le=5),
     itemSpacing: int = Query(2, ge=1, le=5),
     lineHeight: int = Query(3, ge=1, le=5),
-    fontSize: int = Query(3, ge=1, le=5),
+    fontSize: int = Query(5, ge=1, le=9),
     headerScale: int = Query(3, ge=1, le=5),
     headerFont: str = Query("serif", pattern="^(serif|sans-serif|mono)$"),
     bodyFont: str = Query("sans-serif", pattern="^(serif|sans-serif|mono)$"),
     compactMode: bool = Query(False),
     showContactIcons: bool = Query(False),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
+    compactProjectLinks: bool = Query(False),
+    sidebarSectionSpacing: int = Query(3, ge=1, le=5),
+    sidebarItemSpacing: int = Query(2, ge=1, le=5),
+    sidebarLineHeight: int = Query(3, ge=1, le=5),
+    sidebarFontSize: int = Query(5, ge=1, le=9),
+    sidebarHeaderScale: int = Query(3, ge=1, le=5),
     lang: str | None = Query(None, pattern="^[a-z]{2}(-[A-Z]{2})?$"),
 ) -> Response:
     """Generate a PDF for a resume using headless Chromium (no-photo fallback).
@@ -1778,6 +1797,7 @@ async def download_resume_pdf(
     - bodyFont: serif, sans-serif, or mono
     - compactMode: enable tighter spacing
     - showContactIcons: show icons in contact info
+    - compactProjectLinks: show project links as short labels (Compact Sidebar)
     - lang: locale used for print page translations
     """
     resume = db.get_resume(resume_id)
@@ -1802,6 +1822,12 @@ async def download_resume_pdf(
         f"&compactMode={str(compactMode).lower()}"
         f"&showContactIcons={str(showContactIcons).lower()}"
         f"&accentColor={accentColor}"
+        f"&compactProjectLinks={str(compactProjectLinks).lower()}"
+        f"&sidebarSectionSpacing={sidebarSectionSpacing}"
+        f"&sidebarItemSpacing={sidebarItemSpacing}"
+        f"&sidebarLineHeight={sidebarLineHeight}"
+        f"&sidebarFontSize={sidebarFontSize}"
+        f"&sidebarHeaderScale={sidebarHeaderScale}"
     )
     if lang:
         params = f"{params}&lang={lang}"

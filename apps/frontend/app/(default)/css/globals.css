@@ -275,11 +275,6 @@
     background: #ffffff !important;
   }
 
-  .resume-scale {
-    transform: none !important;
-    scale: 1 !important;
-  }
-
   a {
     color: #000000 !important;
     text-decoration: none !important;

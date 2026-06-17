@@ -61,7 +61,10 @@ export function PageContainer({
         style={{
           width: pageWidthPx,
           height: pageHeightPx,
-          transform: `scale(${scale})`,
+          // scale(1) is a no-op visually, but a non-`none` transform makes
+          // Chromium rasterize this subtree when printing to PDF, destroying
+          // the text layer. Omit it entirely when scale is 1 (print mode).
+          transform: scale === 1 ? undefined : `scale(${scale})`,
           marginBottom: printMode ? 0 : `${pageHeightPx * scale - pageHeightPx + 16}px`,
         }}
       >
@@ -110,7 +113,11 @@ export function PageContainer({
         {/* Page number indicator */}
         <div
           className="absolute bottom-2 right-3 font-mono text-[10px] text-steel-grey uppercase tracking-wider"
-          style={{ transform: `scale(${1 / scale})`, transformOrigin: 'bottom right' }}
+          style={
+            scale === 1
+              ? { transformOrigin: 'bottom right' }
+              : { transform: `scale(${1 / scale})`, transformOrigin: 'bottom right' }
+          }
         >
           Page {pageNumber} of {totalPages}
         </div>

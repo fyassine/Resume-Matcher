@@ -151,7 +151,7 @@
       "addCustomSectionButton": "Add Custom Section",
       "sectionTypes": {
         "textBlockLabel": "Text Block",
-        "textBlockDescription": "Single text area (like Summary)",
+        "textBlockDescription": "Formatted text with bold, italic, and links",
         "itemListLabel": "Item List",
         "itemListDescription": "Multiple entries with details (like Experience)",
         "stringListLabel": "Skill List",
@@ -175,6 +175,8 @@
       "showSection": "Show section",
       "moveUp": "Move up",
       "moveDown": "Move down",
+      "moveToSidebar": "Move to sidebar",
+      "moveToMain": "Move to main column",
       "deleteSection": "Delete section",
       "deleteTitle": "Delete Section",
       "deleteDescription": "Are you sure you want to delete \"{name}\"? This action cannot be undone."
@@ -214,10 +216,11 @@
         "title": "Select Items to Regenerate",
         "subtitle": "Choose which parts of your resume you want to improve",
         "experience": "Work Experience",
+        "research": "Research",
         "projects": "Projects",
         "skills": "Technical Skills",
         "noItemsSelected": "Please select at least one item",
-        "noItemsAvailable": "No items available to regenerate. Add experience, projects, or skills first.",
+        "noItemsAvailable": "No items available to regenerate. Add experience, research, projects, or skills first.",
         "itemCount": {
           "one": "{count} item",
           "other": "{count} items"
@@ -327,6 +330,21 @@
           "description": "Describe your achievement..."
         }
       },
+      "research": {
+        "addResearch": "Add Research",
+        "addFirstResearch": "Add First Research",
+        "fields": {
+          "title": "Research Title",
+          "institution": "Institution"
+        },
+        "placeholders": {
+          "title": "Graduate Research Assistant",
+          "institution": "University / Lab",
+          "location": "Remote / City",
+          "years": "Sep 2018 - Jun 2020",
+          "description": "Describe your research contribution..."
+        }
+      },
       "education": {
         "addSchool": "Add School",
         "addFirstSchool": "Add First School",
@@ -398,6 +416,14 @@
         "compactSidebar": {
           "name": "Compact Sidebar",
           "description": "Experience and education in the main column; skills, languages, projects and hobbies in a compact sidebar"
+        },
+        "modernSidebar": {
+          "name": "Draft Sidebar",
+          "description": "Draft sidebar layout — identity, photo and contacts on the right; experience on the left"
+        },
+        "modernSidebarAts": {
+          "name": "Modern Sidebar",
+          "description": "Identity, photo and contacts in the right sidebar; experience and education in the main column"
         }
       },
       "accentColor": "Accent Color",
@@ -416,6 +442,8 @@
         "right": "Right"
       },
       "spacing": "Spacing",
+      "mainColumn": "Main column",
+      "sidebarColumn": "Sidebar column",
       "spacingSection": "Section",
       "spacingItems": "Items",
       "spacingLines": "Lines",
@@ -432,6 +460,7 @@
       "options": "Options",
       "compactMode": "Compact Mode",
       "contactIcons": "Contact Icons",
+      "compactProjectLinks": "Compact Project Links",
       "effectiveOutput": "Effective Output",
       "effectiveMargins": "Margins (mm): T{top} B{bottom} L{left} R{right}",
       "effectiveSectionGap": "Section Gap",
@@ -493,6 +522,7 @@
     "questionProgress": "Question {current} of {total}",
     "itemType": {
       "experience": "Experience",
+      "research": "Research",
       "project": "Project"
     },
     "shortcutHint": "Press Shift+Enter for new line, Cmd/Ctrl+Enter to continue",
@@ -803,6 +833,7 @@
       "personalInfo": "Personal Info",
       "summary": "Summary",
       "experience": "Experience",
+      "research": "Research",
       "education": "Education",
       "projects": "Projects",
       "skills": "Skills & Awards",

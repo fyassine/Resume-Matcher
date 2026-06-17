@@ -8,6 +8,8 @@ import {
   type TemplateType,
   type PageSize,
   type SpacingLevel,
+  type FontSizeLevel,
+  type ColumnFormatting,
   type HeaderFontFamily,
   type BodyFontFamily,
   type AccentColor,
@@ -54,6 +56,10 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
 }) => {
   const { t } = useTranslations();
   const [isExpanded, setIsExpanded] = useState(true);
+  const isSidebarTemplate =
+    settings.template === 'compact-sidebar' ||
+    settings.template === 'modern-sidebar' ||
+    settings.template === 'modern-sidebar-ats';
   const compactMultiplier = settings.compactMode ? COMPACT_MULTIPLIER : 1;
   const sectionGapRem =
     parseFloat(SECTION_SPACING_MAP[settings.spacing.section]) * compactMultiplier;
@@ -87,10 +93,44 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
     });
   };
 
-  const handleFontChange = (key: keyof TemplateSettings['fontSize'], value: SpacingLevel) => {
+  const handleBaseFontChange = (value: FontSizeLevel) => {
     onChange({
       ...settings,
-      fontSize: { ...settings.fontSize, [key]: value },
+      fontSize: { ...settings.fontSize, base: value },
+    });
+  };
+
+  const handleHeaderScaleChange = (value: SpacingLevel) => {
+    onChange({
+      ...settings,
+      fontSize: { ...settings.fontSize, headerScale: value },
+    });
+  };
+
+  const handleSidebarSpacingChange = (
+    key: keyof ColumnFormatting['spacing'],
+    value: SpacingLevel
+  ) => {
+    onChange({
+      ...settings,
+      sidebar: { ...settings.sidebar, spacing: { ...settings.sidebar.spacing, [key]: value } },
+    });
+  };
+
+  const handleSidebarBaseFontChange = (value: FontSizeLevel) => {
+    onChange({
+      ...settings,
+      sidebar: { ...settings.sidebar, fontSize: { ...settings.sidebar.fontSize, base: value } },
+    });
+  };
+
+  const handleSidebarHeaderScaleChange = (value: SpacingLevel) => {
+    onChange({
+      ...settings,
+      sidebar: {
+        ...settings.sidebar,
+        fontSize: { ...settings.sidebar.fontSize, headerScale: value },
+      },
     });
   };
 
@@ -114,6 +154,10 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
 
   const handleShowContactIconsToggle = () => {
     onChange({ ...settings, showContactIcons: !settings.showContactIcons });
+  };
+
+  const handleCompactProjectLinksToggle = () => {
+    onChange({ ...settings, compactProjectLinks: !settings.compactProjectLinks });
   };
 
   const handleAccentColorChange = (accentColor: AccentColor) => {
@@ -145,6 +189,14 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
       'compact-sidebar': {
         name: t('builder.formatting.templates.compactSidebar.name'),
         description: t('builder.formatting.templates.compactSidebar.description'),
+      },
+      'modern-sidebar': {
+        name: t('builder.formatting.templates.modernSidebar.name'),
+        description: t('builder.formatting.templates.modernSidebar.description'),
+      },
+      'modern-sidebar-ats': {
+        name: t('builder.formatting.templates.modernSidebarAts.name'),
+        description: t('builder.formatting.templates.modernSidebarAts.description'),
       },
     }),
     [t]
@@ -304,21 +356,48 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
               {t('builder.formatting.spacing')}
             </h4>
             <div className="space-y-3">
-              <SpacingSelector
+              {isSidebarTemplate && <ColumnLabel>{t('builder.formatting.mainColumn')}</ColumnLabel>}
+              <LevelSelector
                 label={t('builder.formatting.spacingSection')}
                 value={settings.spacing.section}
+                levels={SPACING_LEVELS}
                 onChange={(v) => handleSpacingChange('section', v)}
               />
-              <SpacingSelector
+              <LevelSelector
                 label={t('builder.formatting.spacingItems')}
                 value={settings.spacing.item}
+                levels={SPACING_LEVELS}
                 onChange={(v) => handleSpacingChange('item', v)}
               />
-              <SpacingSelector
+              <LevelSelector
                 label={t('builder.formatting.spacingLines')}
                 value={settings.spacing.lineHeight}
+                levels={SPACING_LEVELS}
                 onChange={(v) => handleSpacingChange('lineHeight', v)}
               />
+              {isSidebarTemplate && (
+                <>
+                  <ColumnLabel>{t('builder.formatting.sidebarColumn')}</ColumnLabel>
+                  <LevelSelector
+                    label={t('builder.formatting.spacingSection')}
+                    value={settings.sidebar.spacing.section}
+                    levels={SPACING_LEVELS}
+                    onChange={(v) => handleSidebarSpacingChange('section', v)}
+                  />
+                  <LevelSelector
+                    label={t('builder.formatting.spacingItems')}
+                    value={settings.sidebar.spacing.item}
+                    levels={SPACING_LEVELS}
+                    onChange={(v) => handleSidebarSpacingChange('item', v)}
+                  />
+                  <LevelSelector
+                    label={t('builder.formatting.spacingLines')}
+                    value={settings.sidebar.spacing.lineHeight}
+                    levels={SPACING_LEVELS}
+                    onChange={(v) => handleSidebarSpacingChange('lineHeight', v)}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -328,16 +407,36 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
               {t('builder.formatting.fontSize')}
             </h4>
             <div className="space-y-3">
-              <SpacingSelector
+              {isSidebarTemplate && <ColumnLabel>{t('builder.formatting.mainColumn')}</ColumnLabel>}
+              <LevelSelector
                 label={t('builder.formatting.baseFontSize')}
                 value={settings.fontSize.base}
-                onChange={(v) => handleFontChange('base', v)}
+                levels={FONT_SIZE_LEVELS}
+                onChange={handleBaseFontChange}
               />
-              <SpacingSelector
+              <LevelSelector
                 label={t('builder.formatting.headerScale')}
                 value={settings.fontSize.headerScale}
-                onChange={(v) => handleFontChange('headerScale', v)}
+                levels={SPACING_LEVELS}
+                onChange={handleHeaderScaleChange}
               />
+              {isSidebarTemplate && (
+                <>
+                  <ColumnLabel>{t('builder.formatting.sidebarColumn')}</ColumnLabel>
+                  <LevelSelector
+                    label={t('builder.formatting.baseFontSize')}
+                    value={settings.sidebar.fontSize.base}
+                    levels={FONT_SIZE_LEVELS}
+                    onChange={handleSidebarBaseFontChange}
+                  />
+                  <LevelSelector
+                    label={t('builder.formatting.headerScale')}
+                    value={settings.sidebar.fontSize.headerScale}
+                    levels={SPACING_LEVELS}
+                    onChange={handleSidebarHeaderScaleChange}
+                  />
+                </>
+              )}
               {/* Header Font Family */}
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs w-16 text-ink-soft">
@@ -448,6 +547,31 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
                   {t('builder.formatting.contactIcons')}
                 </span>
               </label>
+
+              {/* Compact Project Links Toggle - Visible for sidebar templates */}
+              {isSidebarTemplate && (
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <button
+                    onClick={handleCompactProjectLinksToggle}
+                    className={`relative w-10 h-5 border-2 transition-all ${
+                      settings.compactProjectLinks
+                        ? 'bg-blue-700 border-blue-700'
+                        : 'bg-white border-steel-grey'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 w-3.5 h-3.5 bg-white border transition-all ${
+                        settings.compactProjectLinks
+                          ? 'left-5 border-blue-700'
+                          : 'left-0.5 border-steel-grey'
+                      }`}
+                    />
+                  </button>
+                  <span className="font-mono text-xs text-ink-soft">
+                    {t('builder.formatting.compactProjectLinks')}
+                  </span>
+                </label>
+              )}
             </div>
           </div>
 
@@ -562,23 +686,26 @@ const MarginSlider: React.FC<MarginSliderProps> = ({ label, value, onChange }) =
 };
 
 /**
- * Spacing Selector Component
+ * Level Selector Component
  *
- * Button group for selecting spacing levels (1-5)
+ * Button group for selecting a numeric level. Spacing/header-scale use 1-5;
+ * the base font size uses the finer 1-9 scale.
  */
-interface SpacingSelectorProps {
+function LevelSelector<T extends number>({
+  label,
+  value,
+  levels,
+  onChange,
+}: {
   label: string;
-  value: SpacingLevel;
-  onChange: (value: SpacingLevel) => void;
-}
-
-const SpacingSelector: React.FC<SpacingSelectorProps> = ({ label, value, onChange }) => {
-  const levels: SpacingLevel[] = [1, 2, 3, 4, 5];
-
+  value: T;
+  levels: T[];
+  onChange: (value: T) => void;
+}) {
   return (
     <div className="flex items-center gap-2">
       <span className="font-mono text-xs w-16 text-ink-soft">{label}:</span>
-      <div className="flex gap-1">
+      <div className="flex flex-wrap gap-1">
         {levels.map((level) => (
           <button
             key={level}
@@ -595,6 +722,16 @@ const SpacingSelector: React.FC<SpacingSelectorProps> = ({ label, value, onChang
       </div>
     </div>
   );
-};
+}
+
+const SPACING_LEVELS: SpacingLevel[] = [1, 2, 3, 4, 5];
+const FONT_SIZE_LEVELS: FontSizeLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/** Sub-heading separating the main and sidebar column controls. */
+const ColumnLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-steel-grey pt-1">
+    {children}
+  </div>
+);
 
 export default FormattingControls;

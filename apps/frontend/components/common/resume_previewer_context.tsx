@@ -64,6 +64,7 @@ export interface ResumeFieldDiff {
     | 'summary'
     | 'certification'
     | 'experience'
+    | 'research'
     | 'education'
     | 'project';
   change_type: 'added' | 'removed' | 'modified';
@@ -76,6 +77,7 @@ export interface ResumePreview {
   personalInfo: PersonalInfo;
   summary?: string;
   workExperience: ExperienceEntry[];
+  research?: ExperienceEntry[];
   education: EducationEntry[];
   personalProjects: ProjectEntry[];
   additional: AdditionalInfo;

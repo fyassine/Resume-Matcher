@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 class EnrichmentItem(BaseModel):
     """An item identified by AI as needing enrichment."""
 
-    item_id: str  # ID of the experience/project (e.g., "exp_0", "proj_1")
-    item_type: str  # "experience" | "project"
-    title: str  # Job title or project name
-    subtitle: str | None = None  # Company name or project role
+    item_id: str  # ID of the experience/research/project (e.g., "exp_0", "res_0", "proj_1")
+    item_type: str  # "experience" | "research" | "project"
+    title: str  # Job title, research title, or project name
+    subtitle: str | None = None  # Company / institution name or project role
     current_description: list[str] = Field(default_factory=list)
     weakness_reason: str  # Why AI flagged this item
 
@@ -53,7 +53,7 @@ class EnhancedDescription(BaseModel):
     """AI-generated enhanced description for an item."""
 
     item_id: str
-    item_type: str  # "experience" | "project"
+    item_type: str  # "experience" | "research" | "project"
     title: str  # For display purposes
     original_description: list[str] = Field(default_factory=list)
     enhanced_description: list[str] = Field(default_factory=list)
@@ -75,7 +75,7 @@ class ApplyEnhancementsRequest(BaseModel):
 # AI Regenerate Feature Schemas
 # ============================================
 
-RegenerateItemType = Literal["experience", "project", "skills"]
+RegenerateItemType = Literal["experience", "research", "project", "skills"]
 
 
 class RegenerateItemInput(BaseModel):

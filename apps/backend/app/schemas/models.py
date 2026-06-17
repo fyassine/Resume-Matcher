@@ -328,13 +328,22 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "order": 2,
     },
     {
+        "id": "research",
+        "key": "research",
+        "displayName": "Research",
+        "sectionType": SectionType.ITEM_LIST,
+        "isDefault": True,
+        "isVisible": True,
+        "order": 3,
+    },
+    {
         "id": "education",
         "key": "education",
         "displayName": "Education",
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 3,
+        "order": 4,
     },
     {
         "id": "personalProjects",
@@ -343,7 +352,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 4,
+        "order": 5,
     },
     {
         "id": "additional",
@@ -352,7 +361,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.STRING_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 5,
+        "order": 6,
     },
 ]
 
@@ -379,6 +388,7 @@ class ResumeData(BaseModel):
     personalInfo: PersonalInfo = Field(default_factory=PersonalInfo)
     summary: str = ""
     workExperience: list[Experience] = Field(default_factory=list)
+    research: list[Experience] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     personalProjects: list[Project] = Field(default_factory=list)
     hobbies: list[Hobby] = Field(default_factory=list)
@@ -500,6 +510,7 @@ class ResumeFieldDiff(BaseModel):
         "summary",
         "certification",
         "experience",
+        "research",
         "education",
         "project",
     ]

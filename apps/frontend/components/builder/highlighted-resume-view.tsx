@@ -3,7 +3,14 @@
 import { useMemo } from 'react';
 import { type ResumeData } from '@/components/dashboard/resume-component';
 import { segmentTextByKeywords, phraseStems } from '@/lib/utils/keyword-matcher';
-import { FileUser, Briefcase, GraduationCap, FolderKanban, Wrench } from 'lucide-react';
+import {
+  FileUser,
+  Briefcase,
+  FlaskConical,
+  GraduationCap,
+  FolderKanban,
+  Wrench,
+} from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 
 interface HighlightedResumeViewProps {
@@ -60,6 +67,38 @@ export function HighlightedResumeView({
         {resumeData.workExperience && resumeData.workExperience.length > 0 && (
           <Section title={t('resume.sections.experience')} icon={<Briefcase className="w-4 h-4" />}>
             {resumeData.workExperience.map((exp) => (
+              <div key={exp.id} className="mb-4 last:mb-0">
+                <div className="font-semibold text-ink-soft">
+                  <HighlightedText text={exp.title || ''} keywords={keywords} />
+                  {exp.company && (
+                    <span className="text-ink-soft">
+                      {t('builder.jdMatch.atSeparator')}
+                      <HighlightedText text={exp.company} keywords={keywords} />
+                    </span>
+                  )}
+                </div>
+                {exp.years && <div className="text-xs text-steel-grey mb-1">{exp.years}</div>}
+                {exp.description && (
+                  <ul className="list-disc list-inside space-y-1 text-xs">
+                    {exp.description.map((bullet, i) => (
+                      <li key={i} className="text-ink-soft">
+                        <HighlightedText text={bullet} keywords={keywords} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </Section>
+        )}
+
+        {/* Research */}
+        {resumeData.research && resumeData.research.length > 0 && (
+          <Section
+            title={t('resume.sections.research')}
+            icon={<FlaskConical className="w-4 h-4" />}
+          >
+            {resumeData.research.map((exp) => (
               <div key={exp.id} className="mb-4 last:mb-0">
                 <div className="font-semibold text-ink-soft">
                   <HighlightedText text={exp.title || ''} keywords={keywords} />

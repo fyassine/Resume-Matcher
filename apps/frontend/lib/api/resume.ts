@@ -217,6 +217,13 @@ export function getResumePdfUrl(
     params.set('compactMode', String(settings.compactMode));
     params.set('showContactIcons', String(settings.showContactIcons));
     params.set('accentColor', settings.accentColor);
+    params.set('compactProjectLinks', String(settings.compactProjectLinks));
+    // Sidebar (right column) overrides — Compact Sidebar template.
+    params.set('sidebarSectionSpacing', String(settings.sidebar.spacing.section));
+    params.set('sidebarItemSpacing', String(settings.sidebar.spacing.item));
+    params.set('sidebarLineHeight', String(settings.sidebar.spacing.lineHeight));
+    params.set('sidebarFontSize', String(settings.sidebar.fontSize.base));
+    params.set('sidebarHeaderScale', String(settings.sidebar.fontSize.headerScale));
   } else {
     params.set('template', 'swiss-single');
     params.set('pageSize', 'A4');
@@ -249,13 +256,20 @@ function buildRenderRequestBody(
     section_spacing: settings?.spacing.section ?? 3,
     item_spacing: settings?.spacing.item ?? 2,
     line_height: settings?.spacing.lineHeight ?? 3,
-    font_size: settings?.fontSize.base ?? 3,
+    font_size: settings?.fontSize.base ?? 5,
     header_scale: settings?.fontSize.headerScale ?? 3,
     header_font: settings?.fontSize.headerFont ?? 'serif',
     body_font: settings?.fontSize.bodyFont ?? 'sans-serif',
     compact_mode: settings?.compactMode ?? false,
     show_contact_icons: settings?.showContactIcons ?? false,
     accent_color: settings?.accentColor ?? 'blue',
+    compact_project_links: settings?.compactProjectLinks ?? false,
+    // Sidebar (right column) overrides — Compact Sidebar template.
+    sidebar_section_spacing: settings?.sidebar.spacing.section ?? 3,
+    sidebar_item_spacing: settings?.sidebar.spacing.item ?? 2,
+    sidebar_line_height: settings?.sidebar.spacing.lineHeight ?? 3,
+    sidebar_font_size: settings?.sidebar.fontSize.base ?? 5,
+    sidebar_header_scale: settings?.sidebar.fontSize.headerScale ?? 3,
   };
   if (locale) body.lang = locale;
   if (photoUrl) body.photo_url = photoUrl;

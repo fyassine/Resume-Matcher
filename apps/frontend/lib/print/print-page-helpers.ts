@@ -4,6 +4,7 @@ import {
   type PageSize,
   type TemplateSettings,
   type SpacingLevel,
+  type FontSizeLevel,
   type HeaderFontFamily,
   type BodyFontFamily,
   type AccentColor,
@@ -36,6 +37,12 @@ export type PrintSearchParams = {
   compactMode?: string;
   showContactIcons?: string;
   accentColor?: string;
+  compactProjectLinks?: string;
+  sidebarSectionSpacing?: string;
+  sidebarItemSpacing?: string;
+  sidebarLineHeight?: string;
+  sidebarFontSize?: string;
+  sidebarHeaderScale?: string;
   lang?: string;
   photoUrl?: string;
 };
@@ -74,6 +81,13 @@ function parseSpacingLevel(value: string | undefined, defaultValue: SpacingLevel
   return num as SpacingLevel;
 }
 
+function parseFontSizeLevel(value: string | undefined, defaultValue: FontSizeLevel): FontSizeLevel {
+  if (!value) return defaultValue;
+  const num = parseInt(value, 10);
+  if (isNaN(num) || num < 1 || num > 9) return defaultValue;
+  return num as FontSizeLevel;
+}
+
 function parseMargin(value: string | undefined, defaultValue: number): number {
   if (!value) return defaultValue;
   const num = parseInt(value, 10);
@@ -87,7 +101,9 @@ function parseTemplate(value: string | undefined): TemplateType {
     value === 'swiss-two-column' ||
     value === 'modern' ||
     value === 'modern-two-column' ||
-    value === 'compact-sidebar'
+    value === 'compact-sidebar' ||
+    value === 'modern-sidebar' ||
+    value === 'modern-sidebar-ats'
   ) {
     return value;
   }
@@ -118,7 +134,7 @@ export function parsePrintSettings(sp: PrintSearchParams | undefined): TemplateS
       lineHeight: parseSpacingLevel(sp?.lineHeight, DEFAULT_TEMPLATE_SETTINGS.spacing.lineHeight),
     },
     fontSize: {
-      base: parseSpacingLevel(sp?.fontSize, DEFAULT_TEMPLATE_SETTINGS.fontSize.base),
+      base: parseFontSizeLevel(sp?.fontSize, DEFAULT_TEMPLATE_SETTINGS.fontSize.base),
       headerScale: parseSpacingLevel(
         sp?.headerScale,
         DEFAULT_TEMPLATE_SETTINGS.fontSize.headerScale
@@ -132,6 +148,36 @@ export function parsePrintSettings(sp: PrintSearchParams | undefined): TemplateS
       DEFAULT_TEMPLATE_SETTINGS.showContactIcons
     ),
     accentColor: parseAccentColor(sp?.accentColor),
+    compactProjectLinks: parseBoolean(
+      sp?.compactProjectLinks,
+      DEFAULT_TEMPLATE_SETTINGS.compactProjectLinks
+    ),
+    sidebar: {
+      spacing: {
+        section: parseSpacingLevel(
+          sp?.sidebarSectionSpacing,
+          DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing.section
+        ),
+        item: parseSpacingLevel(
+          sp?.sidebarItemSpacing,
+          DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing.item
+        ),
+        lineHeight: parseSpacingLevel(
+          sp?.sidebarLineHeight,
+          DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing.lineHeight
+        ),
+      },
+      fontSize: {
+        base: parseFontSizeLevel(
+          sp?.sidebarFontSize,
+          DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize.base
+        ),
+        headerScale: parseSpacingLevel(
+          sp?.sidebarHeaderScale,
+          DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize.headerScale
+        ),
+      },
+    },
   };
 }
 
@@ -175,6 +221,7 @@ export function preparePrintProps(
   const sectionHeadings = {
     summary: t('resume.sections.summary'),
     experience: t('resume.sections.experience'),
+    research: t('resume.sections.research'),
     education: t('resume.sections.education'),
     projects: t('resume.sections.projects'),
     certifications: t('resume.sections.certifications'),

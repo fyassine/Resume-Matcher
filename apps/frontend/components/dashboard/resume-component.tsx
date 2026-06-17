@@ -5,6 +5,8 @@ import {
   ResumeModern,
   ResumeModernTwoColumn,
   ResumeCompactSidebar,
+  ResumeModernSidebar,
+  ResumeModernSidebarAts,
 } from '@/components/resume';
 import {
   type TemplateSettings,
@@ -90,6 +92,7 @@ export interface AdditionalSectionLabels {
 export interface ResumeSectionHeadings {
   summary: string;
   experience: string;
+  research: string;
   education: string;
   projects: string;
   certifications: string;
@@ -115,6 +118,7 @@ export interface SectionMeta {
   isDefault: boolean; // True for built-in sections
   isVisible: boolean; // Whether to show in resume
   order: number; // Display order (0 = first after personalInfo)
+  column?: 'main' | 'sidebar'; // Two-column templates only; undefined = use template default
 }
 
 // Generic item for custom item-based sections
@@ -139,6 +143,7 @@ export interface ResumeData {
   personalInfo?: PersonalInfo;
   summary?: string;
   workExperience?: Experience[];
+  research?: Experience[];
   education?: Education[];
   personalProjects?: Project[];
   hobbies?: Hobby[];
@@ -170,6 +175,8 @@ interface ResumeProps {
  * - modern-two-column: Two-column layout with modern colorful accents
  * - compact-sidebar: Experience + education main column; skills, languages,
  *   projects and hobbies in a compact sidebar
+ * - modern-sidebar: Like compact-sidebar, but identity (name, title, photo,
+ *   contacts) lives at the top of the right sidebar instead of a top header
  */
 const Resume: React.FC<ResumeProps> = ({
   resumeData,
@@ -186,6 +193,10 @@ const Resume: React.FC<ResumeProps> = ({
     margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...settings?.margins },
     spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...settings?.spacing },
     fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...settings?.fontSize },
+    sidebar: {
+      spacing: { ...DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing, ...settings?.sidebar?.spacing },
+      fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize, ...settings?.sidebar?.fontSize },
+    },
   };
 
   // If template is provided as prop but not in settings, use the prop
@@ -213,6 +224,7 @@ const Resume: React.FC<ResumeProps> = ({
           data={resumeData}
           showContactIcons={mergedSettings.showContactIcons}
           sectionHeadings={sectionHeadings}
+          template={mergedSettings.template}
         />
       )}
       {mergedSettings.template === 'modern' && (
@@ -228,6 +240,7 @@ const Resume: React.FC<ResumeProps> = ({
           showContactIcons={mergedSettings.showContactIcons}
           sectionHeadings={sectionHeadings}
           fallbackLabels={fallbackLabels}
+          template={mergedSettings.template}
         />
       )}
       {mergedSettings.template === 'compact-sidebar' && (
@@ -235,6 +248,32 @@ const Resume: React.FC<ResumeProps> = ({
           data={resumeData}
           showContactIcons={mergedSettings.showContactIcons}
           sectionHeadings={sectionHeadings}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
+          sidebar={mergedSettings.sidebar}
+          compactMode={mergedSettings.compactMode}
+          template={mergedSettings.template}
+        />
+      )}
+      {mergedSettings.template === 'modern-sidebar' && (
+        <ResumeModernSidebar
+          data={resumeData}
+          showContactIcons={mergedSettings.showContactIcons}
+          sectionHeadings={sectionHeadings}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
+          sidebar={mergedSettings.sidebar}
+          compactMode={mergedSettings.compactMode}
+          template={mergedSettings.template}
+        />
+      )}
+      {mergedSettings.template === 'modern-sidebar-ats' && (
+        <ResumeModernSidebarAts
+          data={resumeData}
+          showContactIcons={mergedSettings.showContactIcons}
+          sectionHeadings={sectionHeadings}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
+          sidebar={mergedSettings.sidebar}
+          compactMode={mergedSettings.compactMode}
+          template={mergedSettings.template}
         />
       )}
     </div>

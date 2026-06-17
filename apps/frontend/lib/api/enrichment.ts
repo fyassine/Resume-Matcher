@@ -8,7 +8,7 @@ import { apiFetch, apiPost } from './client';
 
 export interface EnrichmentItem {
   item_id: string;
-  item_type: 'experience' | 'project';
+  item_type: 'experience' | 'research' | 'project';
   title: string;
   subtitle?: string;
   current_description: string[];
@@ -35,7 +35,7 @@ export interface AnswerInput {
 
 export interface EnhancedDescription {
   item_id: string;
-  item_type: 'experience' | 'project';
+  item_type: 'experience' | 'research' | 'project';
   title: string;
   original_description: string[];
   enhanced_description: string[];
@@ -108,7 +108,7 @@ export async function applyEnhancements(
 
 export interface RegenerateItemInput {
   item_id: string;
-  item_type: 'experience' | 'project' | 'skills';
+  item_type: 'experience' | 'research' | 'project' | 'skills';
   title: string;
   subtitle?: string;
   current_content: string[];
@@ -123,7 +123,7 @@ export interface RegenerateRequest {
 
 export interface RegeneratedItem {
   item_id: string;
-  item_type: 'experience' | 'project' | 'skills';
+  item_type: 'experience' | 'research' | 'project' | 'skills';
   title: string;
   subtitle?: string;
   original_content: string[];
@@ -133,7 +133,7 @@ export interface RegeneratedItem {
 
 export interface RegenerateItemError {
   item_id: string;
-  item_type: 'experience' | 'project' | 'skills';
+  item_type: 'experience' | 'research' | 'project' | 'skills';
   title: string;
   subtitle?: string;
   message: string;
