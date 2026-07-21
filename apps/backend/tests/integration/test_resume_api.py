@@ -163,6 +163,7 @@ SAMPLE_TEMPLATE_SETTINGS = {
         "spacing": {"section": 3, "item": 2, "lineHeight": 3},
         "fontSize": {"base": 5, "headerScale": 3},
     },
+    "photoLinksGap": 0,
 }
 
 

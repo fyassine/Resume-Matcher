@@ -492,6 +492,7 @@ class TemplateSettings(BaseModel):
     accentColor: Literal["blue", "green", "orange", "red"] = "blue"
     compactProjectLinks: bool = False
     sidebar: TemplateColumnFormatting
+    photoLinksGap: int = Field(default=0, ge=0, le=40)
 
 
 class ResumeFetchData(BaseModel):
