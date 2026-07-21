@@ -47,6 +47,10 @@ class Resume(Base):
     # omitted entirely when None. The facade reproduces that by only emitting
     # the key when this column is non-null.
     original_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Quick per-resume application status shown on the dashboard; distinct from
+    # the Kanban tracker's own ``Application`` rows/statuses below.
+    application_status: Mapped[str] = mapped_column(String, default="not_applied")
+    applied_at: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[str] = mapped_column(String, default=_utcnow_iso)
     updated_at: Mapped[str] = mapped_column(String, default=_utcnow_iso)
 

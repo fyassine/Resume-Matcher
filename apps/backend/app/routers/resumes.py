@@ -2089,11 +2089,13 @@ async def update_template_settings(
     also caches it in localStorage for instant reads, but that cache is only
     ever a fallback for this record.
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    db.update_resume(resume_id, {"template_settings": request.settings.model_dump()})
+    await db.update_resume(
+        resume_id, {"template_settings": request.settings.model_dump()}
+    )
     return {"message": "Template settings updated successfully"}
 
 
@@ -2106,7 +2108,7 @@ async def update_application_status(
     When transitioning to 'applied', stamps applied_at with the current UTC time.
     When transitioning away from 'applied', clears applied_at.
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -2119,9 +2121,9 @@ async def update_application_status(
     elif new_status != "applied":
         updates["applied_at"] = None
 
-    db.update_resume(resume_id, updates)
+    await db.update_resume(resume_id, updates)
 
-    updated = db.get_resume(resume_id) or resume
+    updated = await db.get_resume(resume_id) or resume
     personal_info = (updated.get("processed_data") or {}).get("personalInfo") or {}
     return ResumeSummary(
         resume_id=updated["resume_id"],

@@ -9,13 +9,36 @@ spin up fully isolated engines against a temp-file database.
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.models import Base
 
 __all__ = ["Base", "make_async_engine", "make_sync_engine", "init_models_sync"]
+
+# Columns added to existing tables after their initial release. ``create_all``
+# only creates missing *tables*, not missing *columns* on tables that already
+# exist on disk, so any column added to a model here also needs an entry below
+# or it silently no-ops on every pre-existing database file.
+_ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
+    "resumes": [
+        ("application_status", "TEXT NOT NULL DEFAULT 'not_applied'"),
+        ("applied_at", "TEXT"),
+    ],
+}
+
+
+def _migrate_added_columns(engine: Engine) -> None:
+    """Idempotently ALTER TABLE ADD COLUMN for columns in ``_ADDED_COLUMNS``."""
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            existing = {
+                row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))
+            }
+            for name, ddl_type in columns:
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl_type}"))
 
 
 def _apply_sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) -> None:
@@ -62,3 +85,4 @@ def make_sync_engine(path: Path) -> Engine:
 def init_models_sync(engine: Engine) -> None:
     """Create all tables (idempotent) using a sync engine connection."""
     Base.metadata.create_all(engine)
+    _migrate_added_columns(engine)

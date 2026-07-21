@@ -169,7 +169,7 @@ SAMPLE_TEMPLATE_SETTINGS = {
 class TestUpdateTemplateSettings:
     """PATCH /api/v1/resumes/{resume_id}/template-settings"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_template_settings(self, mock_db, client, mock_resume_record):
         mock_db.get_resume.return_value = mock_resume_record
         mock_db.update_resume.return_value = {
@@ -186,7 +186,7 @@ class TestUpdateTemplateSettings:
             "res-123", {"template_settings": SAMPLE_TEMPLATE_SETTINGS}
         )
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_template_settings_nonexistent_returns_404(self, mock_db, client):
         mock_db.get_resume.return_value = None
         async with client:
@@ -196,7 +196,7 @@ class TestUpdateTemplateSettings:
             )
         assert resp.status_code == 404
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_template_settings_rejects_invalid_template(
         self, mock_db, client, mock_resume_record
     ):
@@ -209,7 +209,7 @@ class TestUpdateTemplateSettings:
             )
         assert resp.status_code == 422
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_get_resume_returns_stored_template_settings(
         self, mock_db, client, mock_resume_record
     ):
@@ -223,7 +223,7 @@ class TestUpdateTemplateSettings:
         data = resp.json()["data"]
         assert data["template_settings"]["template"] == "modern-sidebar"
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_get_resume_discards_corrupt_template_settings(
         self, mock_db, client, mock_resume_record
     ):
@@ -235,6 +235,64 @@ class TestUpdateTemplateSettings:
             resp = await client.get("/api/v1/resumes", params={"resume_id": "res-123"})
         assert resp.status_code == 200
         assert resp.json()["data"]["template_settings"] is None
+
+
+class TestUpdateApplicationStatus:
+    """PATCH /api/v1/resumes/{resume_id}/application-status
+
+    Uses the real isolated_db (not a mock) so these tests exercise the actual
+    async db.get_resume/update_resume calls end-to-end.
+    """
+
+    async def test_update_application_status_stamps_applied_at(
+        self, isolated_db, client
+    ):
+        resume = await isolated_db.create_resume(
+            content="# Jane Doe", is_master=True, processing_status="ready"
+        )
+        async with client:
+            resp = await client.patch(
+                f"/api/v1/resumes/{resume['resume_id']}/application-status",
+                json={"status": "applied"},
+            )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["application_status"] == "applied"
+        assert data["applied_at"] is not None
+
+        stored = await isolated_db.get_resume(resume["resume_id"])
+        assert stored["application_status"] == "applied"
+        assert stored["applied_at"] is not None
+
+    async def test_update_application_status_clears_applied_at(
+        self, isolated_db, client
+    ):
+        resume = await isolated_db.create_resume(
+            content="# Jane Doe", is_master=True, processing_status="ready"
+        )
+        await isolated_db.update_resume(
+            resume["resume_id"],
+            {"application_status": "applied", "applied_at": "2026-01-01T00:00:00+00:00"},
+        )
+        async with client:
+            resp = await client.patch(
+                f"/api/v1/resumes/{resume['resume_id']}/application-status",
+                json={"status": "rejected"},
+            )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["application_status"] == "rejected"
+        assert data["applied_at"] is None
+
+    async def test_update_application_status_nonexistent_returns_404(
+        self, isolated_db, client
+    ):
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/nonexistent/application-status",
+                json={"status": "applied"},
+            )
+        assert resp.status_code == 404
 
 
 class TestRetryProcessing:
