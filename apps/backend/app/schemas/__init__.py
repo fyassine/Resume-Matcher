@@ -49,9 +49,11 @@ from app.schemas.models import (
     SectionMeta,
     SectionType,
     StatusResponse,
+    TemplateSettings,
     UpdateApplicationStatusRequest,
     UpdateCoverLetterRequest,
     UpdateOutreachMessageRequest,
+    UpdateTemplateSettingsRequest,
     UpdateTitleRequest,
 )
 
@@ -101,9 +103,11 @@ __all__ = [
     "ApiKeysUpdateRequest",
     "ApiKeysUpdateResponse",
     "ResetDatabaseRequest",
+    "TemplateSettings",
     "UpdateApplicationStatusRequest",
     "UpdateCoverLetterRequest",
     "UpdateOutreachMessageRequest",
+    "UpdateTemplateSettingsRequest",
     "UpdateTitleRequest",
     "GenerateContentResponse",
     "HealthResponse",

@@ -426,6 +426,74 @@ class RawResume(BaseModel):
     processing_status: str = "pending"  # pending, processing, ready, failed
 
 
+class TemplateMarginSettings(BaseModel):
+    """Page margins in millimeters."""
+
+    top: int
+    bottom: int
+    left: int
+    right: int
+
+
+class TemplateSpacingSettings(BaseModel):
+    """Spacing levels (1-5) for a column's layout."""
+
+    section: int = Field(ge=1, le=5)
+    item: int = Field(ge=1, le=5)
+    lineHeight: int = Field(ge=1, le=5)
+
+
+class TemplateFontSizeSettings(BaseModel):
+    """Font sizing for the main column."""
+
+    base: int = Field(ge=1, le=9)
+    headerScale: int = Field(ge=1, le=5)
+    headerFont: Literal["serif", "sans-serif", "mono"]
+    bodyFont: Literal["serif", "sans-serif", "mono"]
+
+
+class TemplateColumnFontSize(BaseModel):
+    """Font sizing for a sidebar column override (no font-family, inherits global)."""
+
+    base: int = Field(ge=1, le=9)
+    headerScale: int = Field(ge=1, le=5)
+
+
+class TemplateColumnFormatting(BaseModel):
+    """Per-column spacing/font-size override (Compact Sidebar, Modern Sidebar)."""
+
+    spacing: TemplateSpacingSettings
+    fontSize: TemplateColumnFontSize
+
+
+class TemplateSettings(BaseModel):
+    """Resume template selection and formatting controls.
+
+    Mirrors apps/frontend/lib/types/template-settings.ts — keep both in sync
+    when adding fields.
+    """
+
+    template: Literal[
+        "swiss-single",
+        "swiss-two-column",
+        "modern",
+        "modern-two-column",
+        "compact-sidebar",
+        "modern-sidebar",
+        "modern-sidebar-ats",
+    ]
+    pageSize: Literal["A4", "LETTER"]
+    margins: TemplateMarginSettings
+    spacing: TemplateSpacingSettings
+    fontSize: TemplateFontSizeSettings
+    compactMode: bool = False
+    showContactIcons: bool = False
+    showPhoto: bool = True
+    accentColor: Literal["blue", "green", "orange", "red"] = "blue"
+    compactProjectLinks: bool = False
+    sidebar: TemplateColumnFormatting
+
+
 class ResumeFetchData(BaseModel):
     """Data payload for resume fetch response."""
 
@@ -436,6 +504,7 @@ class ResumeFetchData(BaseModel):
     outreach_message: str | None = None
     parent_id: str | None = None  # For determining if resume is tailored
     title: str | None = None
+    template_settings: TemplateSettings | None = None
 
 
 class ResumeFetchResponse(BaseModel):
@@ -764,6 +833,12 @@ class UpdateApplicationStatusRequest(BaseModel):
     """Request to update the application status for a resume."""
 
     status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"]
+
+
+class UpdateTemplateSettingsRequest(BaseModel):
+    """Request to update the template/formatting settings for a resume."""
+
+    settings: TemplateSettings
 
 
 class ResetDatabaseRequest(BaseModel):

@@ -107,6 +107,18 @@ export default function ResumeViewerPage() {
         // Capture title for editable display (always set to clear stale state)
         setResumeTitle(data.title ?? null);
 
+        // Server-persisted template settings are the durable source of truth
+        // (survives cleared browser data / a different device); the backend
+        // always returns either a fully-valid settings object or null, so no
+        // merge/migration is needed here like the localStorage path below.
+        if (data.template_settings) {
+          setTemplateSettings(data.template_settings);
+          localStorage.setItem(
+            `resume_builder_settings_${resumeId}`,
+            JSON.stringify(data.template_settings)
+          );
+        }
+
         // Prioritize processed_resume if available (structured JSON)
         if (data.processed_resume) {
           setResumeData(data.processed_resume as ResumeData);

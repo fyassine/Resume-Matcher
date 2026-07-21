@@ -38,6 +38,7 @@ import {
   updateResume,
   updateCoverLetter,
   updateOutreachMessage,
+  updateTemplateSettings,
   generateCoverLetter,
   generateOutreachMessage,
   fetchJobDescription,
@@ -104,6 +105,19 @@ const buildInitialData = (t: Translate): ResumeData => ({
     languages: [],
     certificationsTraining: [],
     awards: [],
+  },
+});
+
+/** Deep-merges partial/legacy template settings (localStorage or API) onto the current defaults. */
+const mergeTemplateSettings = (partial: Partial<TemplateSettings>): TemplateSettings => ({
+  ...DEFAULT_TEMPLATE_SETTINGS,
+  ...partial,
+  margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...partial.margins },
+  spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...partial.spacing },
+  fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...partial.fontSize },
+  sidebar: {
+    spacing: { ...DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing, ...partial.sidebar?.spacing },
+    fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize, ...partial.sidebar?.fontSize },
   },
 });
 
@@ -311,7 +325,10 @@ const ResumeBuilderContent = () => {
     return localStorage.getItem('profile_photo');
   }, []);
 
-  // Load template settings from localStorage — per-resume key takes priority, global key as fallback
+  // Load template settings from localStorage as an instant local cache — the
+  // API-backed load below (loadResumeData) overrides this with the durable,
+  // server-persisted value once it resolves, so this is only a fallback for
+  // the brief window before that request completes (or if it fails).
   useEffect(() => {
     const perResumeKey = resumeId ? `resume_builder_settings_${resumeId}` : null;
     const raw =
@@ -319,24 +336,7 @@ const ResumeBuilderContent = () => {
       localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
       try {
-        const parsed = JSON.parse(raw);
-        const merged: TemplateSettings = {
-          ...DEFAULT_TEMPLATE_SETTINGS,
-          ...parsed,
-          margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...parsed.margins },
-          spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...parsed.spacing },
-          fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...parsed.fontSize },
-          sidebar: {
-            spacing: {
-              ...DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing,
-              ...parsed.sidebar?.spacing,
-            },
-            fontSize: {
-              ...DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize,
-              ...parsed.sidebar?.fontSize,
-            },
-          },
-        };
+        const merged = mergeTemplateSettings(JSON.parse(raw));
         setTemplateSettings(merged);
         setLastSavedTemplateSettings(merged);
       } catch {
@@ -460,6 +460,14 @@ const ResumeBuilderContent = () => {
           setIsMasterResume(Boolean(data.is_master));
           // Store resume title for downloads
           setResumeTitle(data.title ?? null);
+          // Server-persisted template settings are the durable source of truth;
+          // this overrides whatever the localStorage cache set moments ago.
+          if (data.template_settings) {
+            const merged = mergeTemplateSettings(data.template_settings);
+            setTemplateSettings(merged);
+            setLastSavedTemplateSettings(merged);
+            localStorage.setItem(`resume_builder_settings_${resumeId}`, JSON.stringify(merged));
+          }
           // Load cover letter and outreach message if available
           if (data.cover_letter) {
             setCoverLetter(data.cover_letter);
@@ -615,23 +623,7 @@ const ResumeBuilderContent = () => {
     }
     try {
       const parsed = JSON.parse(stored) as Partial<TemplateSettings>;
-      setTemplateSettings({
-        ...DEFAULT_TEMPLATE_SETTINGS,
-        ...parsed,
-        margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...(parsed.margins ?? {}) },
-        spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...(parsed.spacing ?? {}) },
-        fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...(parsed.fontSize ?? {}) },
-        sidebar: {
-          spacing: {
-            ...DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing,
-            ...(parsed.sidebar?.spacing ?? {}),
-          },
-          fontSize: {
-            ...DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize,
-            ...(parsed.sidebar?.fontSize ?? {}),
-          },
-        },
-      });
+      setTemplateSettings(mergeTemplateSettings(parsed));
       setHasUnsavedChanges(true);
     } catch {
       setTemplateSettings(DEFAULT_TEMPLATE_SETTINGS);
@@ -658,6 +650,8 @@ const ResumeBuilderContent = () => {
       setHasUnsavedChanges(false);
       localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(mergedData));
       // Persist this resume's template settings so they're restored on the next visit.
+      // localStorage is an instant local cache; the backend call right after is the
+      // durable source of truth (survives cleared browser data / a different device).
       const settingsKey = `resume_builder_settings_${resumeId}`;
       localStorage.setItem(settingsKey, JSON.stringify(templateSettings));
       if (isMasterResume) {
@@ -665,6 +659,13 @@ const ResumeBuilderContent = () => {
       }
       setLastSavedTemplateSettings(templateSettings);
       localStorage.setItem('backup_pending', 'true');
+      try {
+        await updateTemplateSettings(resumeId, templateSettings);
+      } catch (settingsError) {
+        // Non-fatal: the resume content itself saved fine, and the localStorage
+        // cache above still lets this browser render correctly for now.
+        console.error('Failed to persist template settings server-side:', settingsError);
+      }
     } catch (error) {
       console.error('Failed to save resume:', error);
       showNotification(t('builder.alerts.saveFailed'), 'danger');
