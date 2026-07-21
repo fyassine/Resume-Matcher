@@ -475,6 +475,7 @@
       "contactIcons": "Contact Icons",
       "showPhoto": "Show Photo",
       "showPhotoHint": "Hide for stronger ATS / US-market compatibility",
+      "photoLinksGap": "Links Gap",
       "compactProjectLinks": "Compact Projects",
       "effectiveOutput": "Effective Output",
       "effectiveMargins": "Margins (mm): T{top} B{bottom} L{left} R{right}",

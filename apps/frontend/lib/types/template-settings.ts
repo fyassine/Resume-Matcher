@@ -73,6 +73,7 @@ export interface TemplateSettings {
   accentColor: AccentColor; // Accent color for Modern template
   compactProjectLinks: boolean; // Show project links as short labels (Compact Sidebar)
   sidebar: ColumnFormatting; // Sidebar (right column) overrides for Compact Sidebar
+  photoLinksGap: number; // Extra space (px) between the sidebar contact links and the sections after them (photo sidebar templates)
 }
 
 /**
@@ -94,6 +95,7 @@ export const DEFAULT_TEMPLATE_SETTINGS: TemplateSettings = {
     spacing: { section: 3, item: 2, lineHeight: 3 },
     fontSize: { base: 5, headerScale: 3 },
   },
+  photoLinksGap: 0,
 };
 
 /**
@@ -247,6 +249,7 @@ export function settingsToCssVars(settings?: TemplateSettings): React.CSSPropert
     '--margin-bottom': `${marginBottom}mm`,
     '--margin-left': `${marginLeft}mm`,
     '--margin-right': `${marginRight}mm`,
+    '--photo-links-gap': `${s.photoLinksGap}px`,
     // Accent colors for Modern template
     '--resume-accent-primary': accentColors.primary,
     '--resume-accent-light': accentColors.light,

@@ -170,6 +170,10 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
     onChange({ ...settings, showPhoto: !settings.showPhoto });
   };
 
+  const handlePhotoLinksGapChange = (value: number) => {
+    onChange({ ...settings, photoLinksGap: value });
+  };
+
   const handleCompactProjectLinksToggle = () => {
     onChange({ ...settings, compactProjectLinks: !settings.compactProjectLinks });
   };
@@ -606,6 +610,17 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
                 </label>
               )}
 
+              {/* Photo/Links Gap Slider - Visible for sidebar templates with a profile block */}
+              {isPhotoTemplate && (
+                <MarginSlider
+                  label={t('builder.formatting.photoLinksGap')}
+                  value={settings.photoLinksGap}
+                  onChange={handlePhotoLinksGapChange}
+                  min={0}
+                  max={40}
+                />
+              )}
+
               {/* Compact Projects Toggle - Visible for all templates */}
               <label className="flex items-center gap-3 cursor-pointer">
                 <button
@@ -717,16 +732,24 @@ interface MarginSliderProps {
   label: string;
   value: number;
   onChange: (value: number) => void;
+  min?: number;
+  max?: number;
 }
 
-const MarginSlider: React.FC<MarginSliderProps> = ({ label, value, onChange }) => {
+const MarginSlider: React.FC<MarginSliderProps> = ({
+  label,
+  value,
+  onChange,
+  min = 5,
+  max = 25,
+}) => {
   return (
     <div className="flex items-center gap-2">
       <span className="font-mono text-xs w-12 text-ink-soft">{label}:</span>
       <input
         type="range"
-        min={5}
-        max={25}
+        min={min}
+        max={max}
         value={value}
         onChange={(e) => onChange(parseInt(e.target.value, 10))}
         className="flex-1 h-1 bg-paper-tint rounded-none appearance-none cursor-pointer

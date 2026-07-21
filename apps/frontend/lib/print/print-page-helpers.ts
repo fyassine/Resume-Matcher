@@ -39,6 +39,7 @@ export type PrintSearchParams = {
   showPhoto?: string;
   accentColor?: string;
   compactProjectLinks?: string;
+  photoLinksGap?: string;
   sidebarSectionSpacing?: string;
   sidebarItemSpacing?: string;
   sidebarLineHeight?: string;
@@ -94,6 +95,13 @@ function parseMargin(value: string | undefined, defaultValue: number): number {
   const num = parseInt(value, 10);
   if (isNaN(num)) return defaultValue;
   return Math.max(5, Math.min(25, num));
+}
+
+function parsePhotoLinksGap(value: string | undefined, defaultValue: number): number {
+  if (!value) return defaultValue;
+  const num = parseInt(value, 10);
+  if (isNaN(num)) return defaultValue;
+  return Math.max(0, Math.min(40, num));
 }
 
 function parseTemplate(value: string | undefined): TemplateType {
@@ -158,6 +166,7 @@ export function parsePrintSettings(sp: PrintSearchParams | undefined): TemplateS
       sp?.compactProjectLinks,
       DEFAULT_TEMPLATE_SETTINGS.compactProjectLinks
     ),
+    photoLinksGap: parsePhotoLinksGap(sp?.photoLinksGap, DEFAULT_TEMPLATE_SETTINGS.photoLinksGap),
     sidebar: {
       spacing: {
         section: parseSpacingLevel(

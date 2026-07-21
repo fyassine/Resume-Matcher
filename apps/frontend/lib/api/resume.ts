@@ -222,6 +222,7 @@ export function getResumePdfUrl(
     params.set('showPhoto', String(settings.showPhoto));
     params.set('accentColor', settings.accentColor);
     params.set('compactProjectLinks', String(settings.compactProjectLinks));
+    params.set('photoLinksGap', String(settings.photoLinksGap));
     // Sidebar (right column) overrides — Compact Sidebar template.
     params.set('sidebarSectionSpacing', String(settings.sidebar.spacing.section));
     params.set('sidebarItemSpacing', String(settings.sidebar.spacing.item));
@@ -269,6 +270,7 @@ function buildRenderRequestBody(
     show_photo: settings?.showPhoto ?? true,
     accent_color: settings?.accentColor ?? 'blue',
     compact_project_links: settings?.compactProjectLinks ?? false,
+    photo_links_gap: settings?.photoLinksGap ?? 0,
     // Sidebar (right column) overrides — Compact Sidebar template.
     sidebar_section_spacing: settings?.sidebar.spacing.section ?? 3,
     sidebar_item_spacing: settings?.sidebar.spacing.item ?? 2,

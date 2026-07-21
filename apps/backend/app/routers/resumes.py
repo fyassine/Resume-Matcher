@@ -649,6 +649,9 @@ class PdfDownloadRequest(BaseModel):
     show_photo: bool = True
     accent_color: str = "blue"
     compact_project_links: bool = False
+    # Extra space (px) between the sidebar contact links and the sections after
+    # them (Modern Sidebar / Modern Sidebar ATS templates).
+    photo_links_gap: int = 0
     # Sidebar (right column) overrides — Compact Sidebar template.
     sidebar_section_spacing: int = 3
     sidebar_item_spacing: int = 2
@@ -1734,6 +1737,7 @@ def _build_settings_params(body: PdfDownloadRequest) -> str:
         f"&showPhoto={str(body.show_photo).lower()}"
         f"&accentColor={body.accent_color}"
         f"&compactProjectLinks={str(body.compact_project_links).lower()}"
+        f"&photoLinksGap={body.photo_links_gap}"
         f"&sidebarSectionSpacing={body.sidebar_section_spacing}"
         f"&sidebarItemSpacing={body.sidebar_item_spacing}"
         f"&sidebarLineHeight={body.sidebar_line_height}"
@@ -1866,6 +1870,7 @@ async def download_resume_pdf(
     showPhoto: bool = Query(True),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
     compactProjectLinks: bool = Query(False),
+    photoLinksGap: int = Query(0, ge=0, le=40),
     sidebarSectionSpacing: int = Query(3, ge=1, le=5),
     sidebarItemSpacing: int = Query(2, ge=1, le=5),
     sidebarLineHeight: int = Query(3, ge=1, le=5),
@@ -1890,6 +1895,7 @@ async def download_resume_pdf(
     - compactMode: enable tighter spacing
     - showContactIcons: show icons in contact info
     - compactProjectLinks: show project links as short labels (Compact Sidebar)
+    - photoLinksGap: extra space (px) below sidebar contact links (Modern Sidebar templates)
     - lang: locale used for print page translations
     """
     resume = await db.get_resume(resume_id)
@@ -1916,6 +1922,7 @@ async def download_resume_pdf(
         f"&showPhoto={str(showPhoto).lower()}"
         f"&accentColor={accentColor}"
         f"&compactProjectLinks={str(compactProjectLinks).lower()}"
+        f"&photoLinksGap={photoLinksGap}"
         f"&sidebarSectionSpacing={sidebarSectionSpacing}"
         f"&sidebarItemSpacing={sidebarItemSpacing}"
         f"&sidebarLineHeight={sidebarLineHeight}"
