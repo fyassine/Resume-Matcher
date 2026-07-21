@@ -233,12 +233,15 @@ export const ResumeCompactSidebar: React.FC<ResumeCompactSidebarProps> = ({
         : baseStyles['resume-section-title'];
 
     if (!section.isDefault) {
+      const textClass =
+        col === 'sidebar' ? baseStyles['resume-text-xs'] : baseStyles['resume-text-sm'];
       return (
         <DynamicResumeSection
           key={section.id}
           sectionMeta={section}
           resumeData={data}
           titleClass={titleClass}
+          textClass={textClass}
         />
       );
     }
@@ -322,9 +325,11 @@ export const ResumeCompactSidebar: React.FC<ResumeCompactSidebarProps> = ({
                     </div>
                   )}
                   {edu.description && (
-                    <p className={`${baseStyles['resume-text-xs']} ${baseStyles['resume-meta']}`}>
-                      {edu.description}
-                    </p>
+                    <SafeHtml
+                      as="div"
+                      html={edu.description}
+                      className={`${baseStyles['resume-text-xs']} ${baseStyles['resume-meta']}`}
+                    />
                   )}
                 </div>
               ))}
@@ -379,90 +384,85 @@ export const ResumeCompactSidebar: React.FC<ResumeCompactSidebarProps> = ({
             </h3>
             <div className={baseStyles['resume-stack']}>
               {personalProjects.map((project) => {
-                const cleanPath = (url: string) =>
-                  url
-                    .replace(/^https?:\/\//, '')
-                    .replace(/^www\./, '')
-                    .replace(/\/$/, '');
-
-                const githubUrl = project.github;
-                const websiteUrl = project.website;
-                const githubHref = githubUrl
-                  ? githubUrl.startsWith('http')
-                    ? githubUrl
-                    : `https://${githubUrl}`
+                // The project name is always the hyperlink — GitHub takes
+                // priority (GitHub icon), else the website (globe).
+                const githubHref = project.github
+                  ? project.github.startsWith('http')
+                    ? project.github
+                    : `https://${project.github}`
                   : null;
-                const websiteHref = websiteUrl
-                  ? websiteUrl.startsWith('http')
-                    ? websiteUrl
-                    : `https://${websiteUrl}`
+                const websiteHref = project.website
+                  ? project.website.startsWith('http')
+                    ? project.website
+                    : `https://${project.website}`
                   : null;
+                const projectHref = githubHref ?? websiteHref;
+                const LinkIcon = githubHref ? Github : Globe;
+                const title = projectHref ? (
+                  <a
+                    href={projectHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={baseStyles['resume-link']}
+                  >
+                    <LinkIcon size={10} className="inline-block align-[-0.125em] mr-1 shrink-0" />
+                    {project.name}
+                  </a>
+                ) : (
+                  project.name
+                );
 
-                // Compact mode: the project name itself is the hyperlink —
-                // GitHub takes priority (GitHub icon), else the website (globe).
+                // Compact mode: show only the hyperlinked title.
                 if (compactProjectLinks) {
-                  const projectHref = githubHref ?? websiteHref;
-                  const LinkIcon = githubHref ? Github : Globe;
                   return (
                     <div key={project.id}>
                       <h4
                         className={`${baseStyles['resume-item-title-sm']} ${baseStyles['sidebar-text-wrap']}`}
                       >
-                        {projectHref ? (
-                          <a
-                            href={projectHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={baseStyles['resume-link']}
-                          >
-                            <LinkIcon
-                              size={10}
-                              className="inline-block align-[-0.125em] mr-1 shrink-0"
-                            />
-                            {project.name}
-                          </a>
-                        ) : (
-                          project.name
-                        )}
+                        {title}
                       </h4>
                     </div>
                   );
                 }
 
-                // Default: full-URL link pills on the row below the name.
-                const hasLinks = Boolean(githubHref || websiteHref);
+                // Default: hyperlinked title with the date range on the right,
+                // plus role and description, mirroring experience entries.
                 return (
                   <div key={project.id}>
-                    <h4
-                      className={`${baseStyles['resume-item-title-sm']} ${baseStyles['sidebar-text-wrap']}`}
+                    <div
+                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
                     >
-                      {project.name}
-                    </h4>
-                    {hasLinks && (
-                      <div className="flex flex-wrap gap-1 mt-0.5">
-                        {githubHref && githubUrl && (
-                          <a
-                            href={githubHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={baseStyles['resume-link-pill']}
-                          >
-                            <Github size={9} />
-                            {cleanPath(githubUrl)}
-                          </a>
-                        )}
-                        {websiteHref && websiteUrl && (
-                          <a
-                            href={websiteHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={baseStyles['resume-link-pill']}
-                          >
-                            <ExternalLink size={9} />
-                            {cleanPath(websiteUrl)}
-                          </a>
-                        )}
+                      <h4
+                        className={`${baseStyles['resume-item-title-sm']} ${baseStyles['sidebar-text-wrap']} min-w-0`}
+                      >
+                        {title}
+                      </h4>
+                      {project.years && (
+                        <span className={`${baseStyles['resume-date']} ml-2 shrink-0`}>
+                          {formatDateRange(project.years)}
+                        </span>
+                      )}
+                    </div>
+                    {project.role && (
+                      <div
+                        className={`${baseStyles['resume-row-tight']} ${baseStyles['resume-item-subtitle-sm']}`}
+                      >
+                        <span>{project.role}</span>
                       </div>
+                    )}
+                    {project.description && project.description.length > 0 && (
+                      <ul
+                        className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}
+                      >
+                        {project.description.map((desc, index) => (
+                          <li key={index} className="flex">
+                            <span className="mr-1.5 flex-shrink-0">• </span>
+                            <span>
+                              <SafeHtml html={desc} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
                 );

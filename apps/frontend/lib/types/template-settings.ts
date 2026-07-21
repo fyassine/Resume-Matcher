@@ -66,6 +66,7 @@ export interface TemplateSettings {
   fontSize: FontSizeSettings;
   compactMode: boolean; // Apply tighter spacing across the board
   showContactIcons: boolean; // Show icons next to contact info
+  showPhoto: boolean; // Show profile photo (sidebar templates); hide for max ATS/US-market compatibility
   accentColor: AccentColor; // Accent color for Modern template
   compactProjectLinks: boolean; // Show project links as short labels (Compact Sidebar)
   sidebar: ColumnFormatting; // Sidebar (right column) overrides for Compact Sidebar
@@ -82,6 +83,7 @@ export const DEFAULT_TEMPLATE_SETTINGS: TemplateSettings = {
   fontSize: { base: 5, headerScale: 3, headerFont: 'serif', bodyFont: 'sans-serif' },
   compactMode: false,
   showContactIcons: false,
+  showPhoto: true,
   accentColor: 'blue',
   compactProjectLinks: false,
   // Sidebar defaults mirror the main column so behavior is unchanged until diverged.

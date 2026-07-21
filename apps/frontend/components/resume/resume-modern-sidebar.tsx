@@ -25,6 +25,8 @@ import {
 interface ResumeModernSidebarProps {
   data: ResumeData;
   showContactIcons?: boolean;
+  /** Show the profile photo. Hide for stronger ATS / US-market compatibility. */
+  showPhoto?: boolean;
   sectionHeadings?: Partial<ResumeSectionHeadings>;
   compactProjectLinks?: boolean;
   /** Sidebar (right column) spacing/font overrides. */
@@ -58,6 +60,7 @@ interface ResumeModernSidebarProps {
 export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
   data,
   showContactIcons = false,
+  showPhoto = true,
   sectionHeadings,
   compactProjectLinks = false,
   sidebar,
@@ -221,7 +224,7 @@ export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
         <ul className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}>
           {exp.description.map((desc, index) => (
             <li key={index} className="flex">
-              <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+              <span className="mr-1.5 flex-shrink-0">• </span>
               <span>
                 <SafeHtml html={desc} />
               </span>
@@ -242,12 +245,15 @@ export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
         : baseStyles['resume-section-title'];
 
     if (!section.isDefault) {
+      const textClass =
+        col === 'sidebar' ? baseStyles['resume-text-xs'] : baseStyles['resume-text-sm'];
       return (
         <DynamicResumeSection
           key={section.id}
           sectionMeta={section}
           resumeData={data}
           titleClass={titleClass}
+          textClass={textClass}
         />
       );
     }
@@ -331,9 +337,11 @@ export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
                     </div>
                   )}
                   {edu.description && (
-                    <p className={`${baseStyles['resume-text-xs']} ${baseStyles['resume-meta']}`}>
-                      {edu.description}
-                    </p>
+                    <SafeHtml
+                      as="div"
+                      html={edu.description}
+                      className={`${baseStyles['resume-text-xs']} ${baseStyles['resume-meta']}`}
+                    />
                   )}
                 </div>
               ))}
@@ -350,89 +358,78 @@ export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
             </h3>
             <div className={baseStyles['resume-items']}>
               {personalProjects.map((project) => {
-                const cleanPath = (url: string) =>
-                  url
-                    .replace(/^https?:\/\//, '')
-                    .replace(/^www\./, '')
-                    .replace(/\/$/, '');
-
-                const githubUrl = project.github;
-                const websiteUrl = project.website;
-                const githubHref = githubUrl
-                  ? githubUrl.startsWith('http')
-                    ? githubUrl
-                    : `https://${githubUrl}`
+                // The project name is always the hyperlink — GitHub takes
+                // priority (GitHub icon), else the website (globe).
+                const githubHref = project.github
+                  ? project.github.startsWith('http')
+                    ? project.github
+                    : `https://${project.github}`
                   : null;
-                const websiteHref = websiteUrl
-                  ? websiteUrl.startsWith('http')
-                    ? websiteUrl
-                    : `https://${websiteUrl}`
+                const websiteHref = project.website
+                  ? project.website.startsWith('http')
+                    ? project.website
+                    : `https://${project.website}`
                   : null;
+                const projectHref = githubHref ?? websiteHref;
+                const LinkIcon = githubHref ? Github : Globe;
+                const title = projectHref ? (
+                  <a
+                    href={projectHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={baseStyles['resume-link']}
+                  >
+                    <LinkIcon size={10} className="inline-block align-[-0.125em] mr-1 shrink-0" />
+                    {project.name}
+                  </a>
+                ) : (
+                  project.name
+                );
 
-                // Compact mode: the project name itself is the hyperlink —
-                // GitHub takes priority (GitHub icon), else the website (globe).
+                // Compact mode: show only the hyperlinked title.
                 if (compactProjectLinks) {
-                  const projectHref = githubHref ?? websiteHref;
-                  const LinkIcon = githubHref ? Github : Globe;
                   return (
                     <div key={project.id} className={baseStyles['resume-item']}>
-                      <h4 className={baseStyles['resume-item-title-sm']}>
-                        {projectHref ? (
-                          <a
-                            href={projectHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={baseStyles['resume-link']}
-                          >
-                            <LinkIcon
-                              size={10}
-                              className="inline-block align-[-0.125em] mr-1 shrink-0"
-                            />
-                            {project.name}
-                          </a>
-                        ) : (
-                          project.name
-                        )}
-                      </h4>
+                      <h4 className={baseStyles['resume-item-title-sm']}>{title}</h4>
                     </div>
                   );
                 }
 
-                // Default: full-URL link pills beside the name.
-                const hasLinks = Boolean(githubHref || websiteHref);
+                // Default: hyperlinked title with the date range on the right,
+                // plus role and description, mirroring experience entries.
                 return (
                   <div key={project.id} className={baseStyles['resume-item']}>
-                    <div className="flex items-start gap-2 min-w-0">
-                      <h4 className={`${baseStyles['resume-item-title-sm']} min-w-0`}>
-                        {project.name}
-                      </h4>
-                      {hasLinks && (
-                        <span className="flex gap-1.5 shrink-0">
-                          {githubHref && githubUrl && (
-                            <a
-                              href={githubHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={baseStyles['resume-link-pill']}
-                            >
-                              <Github size={9} />
-                              {cleanPath(githubUrl)}
-                            </a>
-                          )}
-                          {websiteHref && websiteUrl && (
-                            <a
-                              href={websiteHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={baseStyles['resume-link-pill']}
-                            >
-                              <ExternalLink size={9} />
-                              {cleanPath(websiteUrl)}
-                            </a>
-                          )}
+                    <div
+                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                    >
+                      <h4 className={`${baseStyles['resume-item-title-sm']} min-w-0`}>{title}</h4>
+                      {project.years && (
+                        <span className={`${baseStyles['resume-date']} ml-2 shrink-0`}>
+                          {formatDateRange(project.years)}
                         </span>
                       )}
                     </div>
+                    {project.role && (
+                      <div
+                        className={`${baseStyles['resume-row-tight']} ${baseStyles['resume-item-subtitle-sm']}`}
+                      >
+                        <span>{project.role}</span>
+                      </div>
+                    )}
+                    {project.description && project.description.length > 0 && (
+                      <ul
+                        className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}
+                      >
+                        {project.description.map((desc, index) => (
+                          <li key={index} className="flex">
+                            <span className="mr-1.5 flex-shrink-0">• </span>
+                            <span>
+                              <SafeHtml html={desc} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 );
               })}
@@ -515,7 +512,7 @@ export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
                 <ul className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}>
                   {additional!.certificationsTraining!.map((cert, index) => (
                     <li key={index} className="flex">
-                      <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+                      <span className="mr-1.5 flex-shrink-0">• </span>
                       <SafeHtml html={cert} />
                     </li>
                   ))}
@@ -603,7 +600,7 @@ export const ResumeModernSidebar: React.FC<ResumeModernSidebarProps> = ({
           )}
 
           {/* Profile Photo - 80% of sidebar width, portrait 3:4 */}
-          {personalInfo.photoUrl && (
+          {showPhoto && personalInfo.photoUrl && (
             <div
               style={{
                 width: '80%',

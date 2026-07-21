@@ -36,6 +36,7 @@ export type PrintSearchParams = {
   bodyFont?: string;
   compactMode?: string;
   showContactIcons?: string;
+  showPhoto?: string;
   accentColor?: string;
   compactProjectLinks?: string;
   sidebarSectionSpacing?: string;
@@ -147,6 +148,7 @@ export function parsePrintSettings(sp: PrintSearchParams | undefined): TemplateS
       sp?.showContactIcons,
       DEFAULT_TEMPLATE_SETTINGS.showContactIcons
     ),
+    showPhoto: parseBoolean(sp?.showPhoto, DEFAULT_TEMPLATE_SETTINGS.showPhoto),
     accentColor: parseAccentColor(sp?.accentColor),
     compactProjectLinks: parseBoolean(
       sp?.compactProjectLinks,

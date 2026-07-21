@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, RotateCcw, Save } from 'lucide-react';
 import {
   type TemplateSettings,
   type TemplateType,
@@ -33,6 +33,8 @@ interface FormattingControlsProps {
   onChange: (settings: TemplateSettings) => void;
   isMasterResume?: boolean;
   onApplyMasterSettings?: () => void;
+  onSetDefaults?: () => void;
+  onReset?: () => void;
 }
 
 /**
@@ -53,6 +55,8 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
   onChange,
   isMasterResume,
   onApplyMasterSettings,
+  onSetDefaults,
+  onReset,
 }) => {
   const { t } = useTranslations();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -60,6 +64,9 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
     settings.template === 'compact-sidebar' ||
     settings.template === 'modern-sidebar' ||
     settings.template === 'modern-sidebar-ats';
+  // Only the Modern Sidebar templates render a profile photo.
+  const isPhotoTemplate =
+    settings.template === 'modern-sidebar' || settings.template === 'modern-sidebar-ats';
   const compactMultiplier = settings.compactMode ? COMPACT_MULTIPLIER : 1;
   const sectionGapRem =
     parseFloat(SECTION_SPACING_MAP[settings.spacing.section]) * compactMultiplier;
@@ -156,6 +163,10 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
     onChange({ ...settings, showContactIcons: !settings.showContactIcons });
   };
 
+  const handleShowPhotoToggle = () => {
+    onChange({ ...settings, showPhoto: !settings.showPhoto });
+  };
+
   const handleCompactProjectLinksToggle = () => {
     onChange({ ...settings, compactProjectLinks: !settings.compactProjectLinks });
   };
@@ -165,7 +176,11 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
   };
 
   const handleReset = () => {
-    onChange(DEFAULT_TEMPLATE_SETTINGS);
+    if (onReset) {
+      onReset();
+    } else {
+      onChange(DEFAULT_TEMPLATE_SETTINGS);
+    }
   };
 
   const templateLabels = React.useMemo(
@@ -548,30 +563,54 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
                 </span>
               </label>
 
-              {/* Compact Project Links Toggle - Visible for sidebar templates */}
-              {isSidebarTemplate && (
-                <label className="flex items-center gap-3 cursor-pointer">
+              {/* Show Photo Toggle - Visible for templates that render a profile photo */}
+              {isPhotoTemplate && (
+                <label className="flex items-start gap-3 cursor-pointer">
                   <button
-                    onClick={handleCompactProjectLinksToggle}
-                    className={`relative w-10 h-5 border-2 transition-all ${
-                      settings.compactProjectLinks
+                    onClick={handleShowPhotoToggle}
+                    className={`relative w-10 h-5 border-2 transition-all shrink-0 ${
+                      settings.showPhoto
                         ? 'bg-blue-700 border-blue-700'
                         : 'bg-white border-steel-grey'
                     }`}
                   >
                     <span
                       className={`absolute top-0.5 w-3.5 h-3.5 bg-white border transition-all ${
-                        settings.compactProjectLinks
-                          ? 'left-5 border-blue-700'
-                          : 'left-0.5 border-steel-grey'
+                        settings.showPhoto ? 'left-5 border-blue-700' : 'left-0.5 border-steel-grey'
                       }`}
                     />
                   </button>
                   <span className="font-mono text-xs text-ink-soft">
-                    {t('builder.formatting.compactProjectLinks')}
+                    {t('builder.formatting.showPhoto')}
+                    <span className="block text-steel-grey">
+                      {t('builder.formatting.showPhotoHint')}
+                    </span>
                   </span>
                 </label>
               )}
+
+              {/* Compact Projects Toggle - Visible for all templates */}
+              <label className="flex items-center gap-3 cursor-pointer">
+                <button
+                  onClick={handleCompactProjectLinksToggle}
+                  className={`relative w-10 h-5 border-2 transition-all ${
+                    settings.compactProjectLinks
+                      ? 'bg-blue-700 border-blue-700'
+                      : 'bg-white border-steel-grey'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-3.5 h-3.5 bg-white border transition-all ${
+                      settings.compactProjectLinks
+                        ? 'left-5 border-blue-700'
+                        : 'left-0.5 border-steel-grey'
+                    }`}
+                  />
+                </button>
+                <span className="font-mono text-xs text-ink-soft">
+                  {t('builder.formatting.compactProjectLinks')}
+                </span>
+              </label>
             </div>
           </div>
 
@@ -626,6 +665,12 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({
               <RotateCcw className="w-3 h-3" />
               {t('builder.formatting.resetDefaults')}
             </Button>
+            {onSetDefaults && (
+              <Button variant="outline" size="sm" onClick={onSetDefaults} className="w-full">
+                <Save className="w-3 h-3" />
+                {t('builder.formatting.setDefaults')}
+              </Button>
+            )}
             {!isMasterResume &&
               onApplyMasterSettings &&
               typeof window !== 'undefined' &&

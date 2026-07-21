@@ -217,6 +217,7 @@ const Resume: React.FC<ResumeProps> = ({
           data={resumeData}
           showContactIcons={mergedSettings.showContactIcons}
           additionalSectionLabels={additionalSectionLabels}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
         />
       )}
       {mergedSettings.template === 'swiss-two-column' && (
@@ -225,6 +226,7 @@ const Resume: React.FC<ResumeProps> = ({
           showContactIcons={mergedSettings.showContactIcons}
           sectionHeadings={sectionHeadings}
           template={mergedSettings.template}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
         />
       )}
       {mergedSettings.template === 'modern' && (
@@ -232,6 +234,7 @@ const Resume: React.FC<ResumeProps> = ({
           data={resumeData}
           showContactIcons={mergedSettings.showContactIcons}
           additionalSectionLabels={additionalSectionLabels}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
         />
       )}
       {mergedSettings.template === 'modern-two-column' && (
@@ -241,6 +244,7 @@ const Resume: React.FC<ResumeProps> = ({
           sectionHeadings={sectionHeadings}
           fallbackLabels={fallbackLabels}
           template={mergedSettings.template}
+          compactProjectLinks={mergedSettings.compactProjectLinks}
         />
       )}
       {mergedSettings.template === 'compact-sidebar' && (
@@ -258,6 +262,7 @@ const Resume: React.FC<ResumeProps> = ({
         <ResumeModernSidebar
           data={resumeData}
           showContactIcons={mergedSettings.showContactIcons}
+          showPhoto={mergedSettings.showPhoto}
           sectionHeadings={sectionHeadings}
           compactProjectLinks={mergedSettings.compactProjectLinks}
           sidebar={mergedSettings.sidebar}
@@ -269,6 +274,7 @@ const Resume: React.FC<ResumeProps> = ({
         <ResumeModernSidebarAts
           data={resumeData}
           showContactIcons={mergedSettings.showContactIcons}
+          showPhoto={mergedSettings.showPhoto}
           sectionHeadings={sectionHeadings}
           compactProjectLinks={mergedSettings.compactProjectLinks}
           sidebar={mergedSettings.sidebar}

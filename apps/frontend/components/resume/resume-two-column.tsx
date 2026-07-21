@@ -22,6 +22,7 @@ interface ResumeTwoColumnProps {
   showContactIcons?: boolean;
   sectionHeadings?: Partial<ResumeSectionHeadings>;
   template?: TemplateType;
+  compactProjectLinks?: boolean;
 }
 
 /**
@@ -43,6 +44,7 @@ export const ResumeTwoColumn: React.FC<ResumeTwoColumnProps> = ({
   showContactIcons = false,
   sectionHeadings,
   template = 'swiss-two-column',
+  compactProjectLinks = false,
 }) => {
   const {
     personalInfo,
@@ -270,83 +272,82 @@ export const ResumeTwoColumn: React.FC<ResumeTwoColumnProps> = ({
               {getSectionDisplayName('personalProjects', headingFallbacks.projects)}
             </h3>
             <div className={baseStyles['resume-items']}>
-              {personalProjects.map((project) => (
-                <div key={project.id} className={baseStyles['resume-item']}>
-                  <div
-                    className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+              {personalProjects.map((project) => {
+                // The project name is always the hyperlink — GitHub takes
+                // priority (GitHub icon), else the website (globe).
+                const githubHref = project.github
+                  ? project.github.startsWith('http')
+                    ? project.github
+                    : `https://${project.github}`
+                  : null;
+                const websiteHref = project.website
+                  ? project.website.startsWith('http')
+                    ? project.website
+                    : `https://${project.website}`
+                  : null;
+                const projectHref = githubHref ?? websiteHref;
+                const LinkIcon = githubHref ? Github : Globe;
+                const title = projectHref ? (
+                  <a
+                    href={projectHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={baseStyles['resume-link']}
                   >
-                    <div className="flex items-baseline gap-1.5">
-                      <h4 className={baseStyles['resume-item-title-sm']}>{project.name}</h4>
-                      {(project.github || project.website) && (
-                        <span className="flex gap-1">
-                          {project.github && (
-                            <a
-                              href={
-                                project.github.startsWith('http')
-                                  ? project.github
-                                  : `https://${project.github}`
-                              }
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={baseStyles['resume-link-pill']}
-                            >
-                              <Github size={9} />
-                              {project.github
-                                .replace(/^https?:\/\//, '')
-                                .replace(/^www\./, '')
-                                .replace(/\/$/, '')}
-                            </a>
-                          )}
-                          {project.website && (
-                            <a
-                              href={
-                                project.website.startsWith('http')
-                                  ? project.website
-                                  : `https://${project.website}`
-                              }
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={baseStyles['resume-link-pill']}
-                            >
-                              <ExternalLink size={9} />
-                              {project.website
-                                .replace(/^https?:\/\//, '')
-                                .replace(/^www\./, '')
-                                .replace(/\/$/, '')}
-                            </a>
-                          )}
+                    <LinkIcon size={9} className="inline-block align-[-0.125em] mr-1 shrink-0" />
+                    {project.name}
+                  </a>
+                ) : (
+                  project.name
+                );
+
+                // Compact mode: show only the hyperlinked title.
+                if (compactProjectLinks) {
+                  return (
+                    <div key={project.id} className={baseStyles['resume-item']}>
+                      <h4 className={baseStyles['resume-item-title-sm']}>{title}</h4>
+                    </div>
+                  );
+                }
+
+                // Default: hyperlinked title with the date range on the right,
+                // plus role and description, mirroring experience entries.
+                return (
+                  <div key={project.id} className={baseStyles['resume-item']}>
+                    <div
+                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                    >
+                      <h4 className={baseStyles['resume-item-title-sm']}>{title}</h4>
+                      {project.years && (
+                        <span className={`${baseStyles['resume-date']} ml-2`}>
+                          {formatDateRange(project.years)}
                         </span>
                       )}
                     </div>
-                    {project.years && (
-                      <span className={`${baseStyles['resume-date']} ml-2`}>
-                        {formatDateRange(project.years)}
-                      </span>
+                    {project.role && (
+                      <div
+                        className={`${baseStyles['resume-row-tight']} ${baseStyles['resume-item-subtitle-sm']}`}
+                      >
+                        <span>{project.role}</span>
+                      </div>
+                    )}
+                    {project.description && project.description.length > 0 && (
+                      <ul
+                        className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}
+                      >
+                        {project.description.map((desc, index) => (
+                          <li key={index} className="flex">
+                            <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+                            <span>
+                              <SafeHtml html={desc} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
-                  {project.role && (
-                    <div
-                      className={`${baseStyles['resume-row-tight']} ${baseStyles['resume-item-subtitle-sm']}`}
-                    >
-                      <span>{project.role}</span>
-                    </div>
-                  )}
-                  {project.description && project.description.length > 0 && (
-                    <ul
-                      className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-xs']}`}
-                    >
-                      {project.description.map((desc, index) => (
-                        <li key={index} className="flex">
-                          <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
-                          <span>
-                            <SafeHtml html={desc} />
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         );
@@ -376,9 +377,11 @@ export const ResumeTwoColumn: React.FC<ResumeTwoColumnProps> = ({
                   </h4>
                   <p className={baseStyles['resume-item-subtitle-sm']}>{edu.degree}</p>
                   {edu.description && (
-                    <p className={`${baseStyles['resume-text-xs']} ${baseStyles['resume-meta']}`}>
-                      {edu.description}
-                    </p>
+                    <SafeHtml
+                      as="div"
+                      html={edu.description}
+                      className={`${baseStyles['resume-text-xs']} ${baseStyles['resume-meta']}`}
+                    />
                   )}
                 </div>
               ))}

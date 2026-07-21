@@ -460,7 +460,9 @@
       "options": "Options",
       "compactMode": "Compact Mode",
       "contactIcons": "Contact Icons",
-      "compactProjectLinks": "Compact Project Links",
+      "showPhoto": "Show Photo",
+      "showPhotoHint": "Hide for stronger ATS / US-market compatibility",
+      "compactProjectLinks": "Compact Projects",
       "effectiveOutput": "Effective Output",
       "effectiveMargins": "Margins (mm): T{top} B{bottom} L{left} R{right}",
       "effectiveSectionGap": "Section Gap",
@@ -471,7 +473,9 @@
       "effectiveHeaderFont": "Header Font",
       "effectiveBodyFont": "Body Font",
       "compactHint": "Compact mode tightens spacing and line height. Margins and base font size stay literal.",
-      "resetDefaults": "Reset to Defaults"
+      "resetDefaults": "Reset to Defaults",
+      "setDefaults": "Set as Defaults",
+      "defaultsSaved": "Default formatting saved"
     },
     "personalInfoForm": {
       "placeholders": {

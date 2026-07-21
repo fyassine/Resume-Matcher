@@ -51,7 +51,7 @@ function normalizeResumeId(resumeId: string): string {
   return normalized;
 }
 
-export type ApplicationStatus = 'not_applied' | 'in_progress' | 'applied';
+export type ApplicationStatus = 'not_applied' | 'in_progress' | 'applied' | 'rejected' | 'accepted';
 
 export interface ResumeListItem {
   resume_id: string;
@@ -216,6 +216,7 @@ export function getResumePdfUrl(
     params.set('bodyFont', settings.fontSize.bodyFont);
     params.set('compactMode', String(settings.compactMode));
     params.set('showContactIcons', String(settings.showContactIcons));
+    params.set('showPhoto', String(settings.showPhoto));
     params.set('accentColor', settings.accentColor);
     params.set('compactProjectLinks', String(settings.compactProjectLinks));
     // Sidebar (right column) overrides — Compact Sidebar template.
@@ -262,6 +263,7 @@ function buildRenderRequestBody(
     body_font: settings?.fontSize.bodyFont ?? 'sans-serif',
     compact_mode: settings?.compactMode ?? false,
     show_contact_icons: settings?.showContactIcons ?? false,
+    show_photo: settings?.showPhoto ?? true,
     accent_color: settings?.accentColor ?? 'blue',
     compact_project_links: settings?.compactProjectLinks ?? false,
     // Sidebar (right column) overrides — Compact Sidebar template.
@@ -360,6 +362,16 @@ export async function renameResume(resumeId: string, title: string): Promise<voi
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to rename resume (status ${res.status}): ${text}`);
   }
+}
+
+/** Clones a resume, returning the new resume's ID. */
+export async function cloneResume(resumeId: string): Promise<{ resume_id: string }> {
+  const res = await apiPost(`/resumes/${encodeURIComponent(resumeId)}/clone`, {});
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to clone resume (status ${res.status}): ${text}`);
+  }
+  return res.json() as Promise<{ resume_id: string }>;
 }
 
 /** Updates the application status (and timestamps applied_at server-side). */

@@ -244,6 +244,7 @@ class SectionMeta(BaseModel):
     isDefault: bool = True  # True for built-in sections
     isVisible: bool = True  # Whether to show in resume
     order: int = 0  # Display order (0 = first after personalInfo)
+    column: Literal["main", "sidebar"] | None = None  # Two-column templates; None = template default
 
 
 class CustomSectionItem(BaseModel):
@@ -457,7 +458,7 @@ class ResumeSummary(BaseModel):
     title: str | None = None
     targetJobTitle: str | None = None
     targetCompany: str | None = None
-    application_status: Literal["not_applied", "in_progress", "applied"] = "not_applied"
+    application_status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"] = "not_applied"
     applied_at: str | None = None
 
 
@@ -762,7 +763,7 @@ class UpdateTitleRequest(BaseModel):
 class UpdateApplicationStatusRequest(BaseModel):
     """Request to update the application status for a resume."""
 
-    status: Literal["not_applied", "in_progress", "applied"]
+    status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"]
 
 
 class ResetDatabaseRequest(BaseModel):

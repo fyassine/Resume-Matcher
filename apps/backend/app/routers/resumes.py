@@ -603,6 +603,7 @@ class PdfDownloadRequest(BaseModel):
     body_font: str = "sans-serif"
     compact_mode: bool = False
     show_contact_icons: bool = False
+    show_photo: bool = True
     accent_color: str = "blue"
     compact_project_links: bool = False
     # Sidebar (right column) overrides — Compact Sidebar template.
@@ -1641,6 +1642,7 @@ def _build_settings_params(body: PdfDownloadRequest) -> str:
         f"&bodyFont={body.body_font}"
         f"&compactMode={str(body.compact_mode).lower()}"
         f"&showContactIcons={str(body.show_contact_icons).lower()}"
+        f"&showPhoto={str(body.show_photo).lower()}"
         f"&accentColor={body.accent_color}"
         f"&compactProjectLinks={str(body.compact_project_links).lower()}"
         f"&sidebarSectionSpacing={body.sidebar_section_spacing}"
@@ -1772,6 +1774,7 @@ async def download_resume_pdf(
     bodyFont: str = Query("sans-serif", pattern="^(serif|sans-serif|mono)$"),
     compactMode: bool = Query(False),
     showContactIcons: bool = Query(False),
+    showPhoto: bool = Query(True),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
     compactProjectLinks: bool = Query(False),
     sidebarSectionSpacing: int = Query(3, ge=1, le=5),
@@ -1821,6 +1824,7 @@ async def download_resume_pdf(
         f"&bodyFont={bodyFont}"
         f"&compactMode={str(compactMode).lower()}"
         f"&showContactIcons={str(showContactIcons).lower()}"
+        f"&showPhoto={str(showPhoto).lower()}"
         f"&accentColor={accentColor}"
         f"&compactProjectLinks={str(compactProjectLinks).lower()}"
         f"&sidebarSectionSpacing={sidebarSectionSpacing}"
@@ -1845,6 +1849,39 @@ async def download_resume_pdf(
 
     headers = {"Content-Disposition": f'attachment; filename="resume_{resume_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
+@router.post("/{resume_id}/clone")
+async def clone_resume(resume_id: str) -> dict:
+    """Clone a resume by ID.
+
+    Creates a new non-master resume that is an exact copy of the source, with
+    a '(copy)' suffix appended to the title.  The clone is intentionally marked
+    as a regular (non-master) resume and preserves the original's parent_id so
+    tailored resumes remain linked to the correct master.
+    """
+    source = db.get_resume(resume_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    original_title = source.get("title") or ""
+    copy_title = f"{original_title} (copy)".strip() if original_title else "(copy)"
+
+    new_resume = db.create_resume(
+        content=source.get("content", ""),
+        content_type=source.get("content_type", "md"),
+        filename=source.get("filename"),
+        is_master=False,
+        parent_id=source.get("parent_id"),
+        processed_data=copy.deepcopy(source.get("processed_data")),
+        processing_status=source.get("processing_status", "ready"),
+        cover_letter=source.get("cover_letter"),
+        outreach_message=source.get("outreach_message"),
+        title=copy_title,
+        original_markdown=source.get("original_markdown"),
+    )
+
+    return {"resume_id": new_resume["resume_id"], "message": "Resume cloned successfully"}
 
 
 @router.delete("/{resume_id}")
