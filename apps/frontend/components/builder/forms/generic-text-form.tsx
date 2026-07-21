@@ -1,9 +1,19 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { useTranslations } from '@/lib/i18n';
+
+const RichTextEditor = dynamic(
+  () => import('@/components/ui/rich-text-editor').then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[150px] border border-black bg-transparent" aria-busy="true" />
+    ),
+  }
+);
 
 interface GenericTextFormProps {
   value: string;
@@ -12,12 +22,6 @@ interface GenericTextFormProps {
   placeholder?: string;
 }
 
-/**
- * Generic Text Form Component
- *
- * Used for TEXT type sections (like Summary).
- * Renders a single textarea for text content.
- */
 export const GenericTextForm: React.FC<GenericTextFormProps> = ({
   value,
   onChange,
@@ -28,24 +32,17 @@ export const GenericTextForm: React.FC<GenericTextFormProps> = ({
   const finalLabel = label ?? t('builder.customSections.contentLabel');
   const finalPlaceholder = placeholder ?? t('builder.customSections.defaultTextPlaceholder');
 
-  // Explicitly allow Enter key to create newlines
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter') {
-      e.stopPropagation();
-    }
-  };
-
   return (
     <div className="space-y-2">
       <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
         {finalLabel}
       </Label>
-      <Textarea
+      <RichTextEditor
         value={value || ''}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={handleKeyDown}
+        onChange={onChange}
         placeholder={finalPlaceholder}
-        className="min-h-[150px] text-black rounded-none border-black focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-blue-700 bg-white"
+        minHeight="150px"
+        preserveHtml
       />
     </div>
   );

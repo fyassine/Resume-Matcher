@@ -1,10 +1,10 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { Education } from '@/components/dashboard/resume-component';
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
@@ -24,6 +24,16 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { DraggableListItem } from '../draggable-list-item';
+
+const RichTextEditor = dynamic(
+  () => import('@/components/ui/rich-text-editor').then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[60px] border border-black bg-transparent" aria-busy="true" />
+    ),
+  }
+);
 
 interface EducationFormProps {
   data: Education[];
@@ -174,11 +184,12 @@ export const EducationForm: React.FC<EducationFormProps> = ({ data, onChange }) 
                       <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
                         {t('builder.forms.education.fields.descriptionOptional')}
                       </Label>
-                      <Textarea
+                      <RichTextEditor
                         value={item.description || ''}
-                        onChange={(e) => handleChange(item.id, 'description', e.target.value)}
-                        className="min-h-[60px] text-black text-sm rounded-none border-black bg-white"
+                        onChange={(html) => handleChange(item.id, 'description', html)}
                         placeholder={t('builder.forms.education.placeholders.description')}
+                        minHeight="60px"
+                        preserveHtml
                       />
                     </div>
                   </div>

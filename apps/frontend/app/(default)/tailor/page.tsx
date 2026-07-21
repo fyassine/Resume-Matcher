@@ -23,7 +23,7 @@ import { DiffPreviewModal } from '@/components/tailor/diff-preview-modal';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ChecklistPanel } from '@/components/builder/checklist-panel';
 import { PRE_TAILOR_SECTIONS, PRE_TAILOR_SECTION_IDS } from '@/lib/builder/checklist-sections';
-import { checklistKey, tailorChecklistKey } from '@/lib/builder/storage-keys';
+import { checklistKey, tailorChecklistKey, tailorDiffKey } from '@/lib/builder/storage-keys';
 
 export default function TailorPage() {
   const { t } = useTranslations();
@@ -173,6 +173,27 @@ export default function TailorPage() {
       } catch {
         // Quota / privacy mode — non-blocking
       }
+
+      // Persist the diff as a new entry in the per-resume tailor history log.
+      // We read from `result` (the preview response) because the confirm
+      // response re-calculates but may omit diff fields in some code paths.
+      if (result?.data?.diff_summary && result?.data?.detailed_changes) {
+        try {
+          const storageKey = tailorDiffKey(newResumeId);
+          const existing = window.localStorage.getItem(storageKey);
+          const history = existing ? (JSON.parse(existing) as unknown[]) : [];
+          const newEntry = {
+            diff_summary: result.data.diff_summary,
+            detailed_changes: result.data.detailed_changes,
+            tailored_at: new Date().toISOString(),
+          };
+          // Prepend so index 0 is always the newest entry
+          window.localStorage.setItem(storageKey, JSON.stringify([newEntry, ...history]));
+        } catch {
+          // Quota / privacy mode — non-blocking
+        }
+      }
+
       router.push(`/resumes/${newResumeId}`);
     } else {
       router.push('/builder');

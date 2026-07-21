@@ -1,7 +1,7 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { Check, X, Briefcase, FolderKanban } from 'lucide-react';
+import { Check, X, Briefcase, FlaskConical, FolderKanban } from 'lucide-react';
 import type { EnhancedDescription } from '@/lib/api/enrichment';
 import { useTranslations } from '@/lib/i18n';
 
@@ -52,7 +52,9 @@ function EnhancementCard({ enhancement }: EnhancementCardProps) {
   const itemTypeLabel =
     enhancement.item_type === 'experience'
       ? t('enrichment.itemType.experience')
-      : t('enrichment.itemType.project');
+      : enhancement.item_type === 'research'
+        ? t('enrichment.itemType.research')
+        : t('enrichment.itemType.project');
 
   return (
     <div className="border-2 border-black bg-white shadow-sw-default">
@@ -60,6 +62,8 @@ function EnhancementCard({ enhancement }: EnhancementCardProps) {
       <div className="flex items-center gap-2 px-4 py-3 border-b border-black bg-paper-tint">
         {enhancement.item_type === 'experience' ? (
           <Briefcase className="w-4 h-4" />
+        ) : enhancement.item_type === 'research' ? (
+          <FlaskConical className="w-4 h-4" />
         ) : (
           <FolderKanban className="w-4 h-4" />
         )}

@@ -3,7 +3,14 @@
 import { useMemo } from 'react';
 import { type ResumeData } from '@/components/dashboard/resume-component';
 import { segmentTextByKeywords, phraseStems } from '@/lib/utils/keyword-matcher';
-import { FileUser, Briefcase, GraduationCap, FolderKanban, Wrench } from 'lucide-react';
+import {
+  FileUser,
+  Briefcase,
+  FlaskConical,
+  GraduationCap,
+  FolderKanban,
+  Wrench,
+} from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 
 interface HighlightedResumeViewProps {
@@ -29,6 +36,21 @@ export function HighlightedResumeView({
   phraseSet,
 }: HighlightedResumeViewProps) {
   const { t } = useTranslations();
+
+  // Drop blank/whitespace-only entries so empty lines (e.g. from editing in the
+  // builder) never render in the preview (issue #763).
+  const visibleTechnicalSkills =
+    resumeData.additional?.technicalSkills?.filter(
+      (item): item is string => typeof item === 'string' && item.trim() !== ''
+    ) ?? [];
+  const visibleLanguages =
+    resumeData.additional?.languages?.filter(
+      (item): item is string => typeof item === 'string' && item.trim() !== ''
+    ) ?? [];
+  const visibleCertificationsTraining =
+    resumeData.additional?.certificationsTraining?.filter(
+      (item): item is string => typeof item === 'string' && item.trim() !== ''
+    ) ?? [];
 
   return (
     <div className="h-full flex flex-col">
@@ -60,6 +82,38 @@ export function HighlightedResumeView({
         {resumeData.workExperience && resumeData.workExperience.length > 0 && (
           <Section title={t('resume.sections.experience')} icon={<Briefcase className="w-4 h-4" />}>
             {resumeData.workExperience.map((exp) => (
+              <div key={exp.id} className="mb-4 last:mb-0">
+                <div className="font-semibold text-ink-soft">
+                  <HighlightedText text={exp.title || ''} keywords={keywords} />
+                  {exp.company && (
+                    <span className="text-ink-soft">
+                      {t('builder.jdMatch.atSeparator')}
+                      <HighlightedText text={exp.company} keywords={keywords} />
+                    </span>
+                  )}
+                </div>
+                {exp.years && <div className="text-xs text-steel-grey mb-1">{exp.years}</div>}
+                {exp.description && (
+                  <ul className="list-disc list-inside space-y-1 text-xs">
+                    {exp.description.map((bullet, i) => (
+                      <li key={i} className="text-ink-soft">
+                        <HighlightedText text={bullet} keywords={keywords} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </Section>
+        )}
+
+        {/* Research */}
+        {resumeData.research && resumeData.research.length > 0 && (
+          <Section
+            title={t('resume.sections.research')}
+            icon={<FlaskConical className="w-4 h-4" />}
+          >
+            {resumeData.research.map((exp) => (
               <div key={exp.id} className="mb-4 last:mb-0">
                 <div className="font-semibold text-ink-soft">
                   <HighlightedText text={exp.title || ''} keywords={keywords} />
@@ -143,48 +197,46 @@ export function HighlightedResumeView({
         {/* Skills */}
         {resumeData.additional && (
           <Section title={t('resume.sections.skills')} icon={<Wrench className="w-4 h-4" />}>
-            {resumeData.additional.technicalSkills &&
-              resumeData.additional.technicalSkills.length > 0 && (
-                <div className="mb-3">
-                  <div className="text-xs font-mono uppercase text-steel-grey mb-1">
-                    {t('resume.additional.technicalSkills')}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {resumeData.additional.technicalSkills.map((skill, i) => (
-                      <SkillTag key={i} text={skill} phraseSet={phraseSet} />
-                    ))}
-                  </div>
+            {visibleTechnicalSkills.length > 0 && (
+              <div className="mb-3">
+                <div className="text-xs font-mono uppercase text-steel-grey mb-1">
+                  {t('resume.additional.technicalSkills')}
                 </div>
-              )}
+                <div className="flex flex-wrap gap-1">
+                  {visibleTechnicalSkills.map((skill, i) => (
+                    <SkillTag key={i} text={skill} phraseSet={phraseSet} />
+                  ))}
+                </div>
+              </div>
+            )}
 
-            {resumeData.additional.languages && resumeData.additional.languages.length > 0 && (
+            {visibleLanguages.length > 0 && (
               <div className="mb-3">
                 <div className="text-xs font-mono uppercase text-steel-grey mb-1">
                   {t('resume.sections.languages')}
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {resumeData.additional.languages.map((lang, i) => (
+                  {visibleLanguages.map((lang, i) => (
                     <SkillTag key={i} text={lang} phraseSet={phraseSet} />
                   ))}
                 </div>
               </div>
             )}
 
-            {resumeData.additional.certificationsTraining &&
-              resumeData.additional.certificationsTraining.length > 0 && (
-                <div className="mb-3">
-                  <div className="text-xs font-mono uppercase text-steel-grey mb-1">
-                    {t('resume.sections.certifications')}
-                  </div>
-                  <ul className="list-disc list-inside space-y-1 text-xs">
-                    {resumeData.additional.certificationsTraining.map((cert, i) => (
-                      <li key={i} className="text-ink-soft">
-                        <HighlightedText text={cert} keywords={keywords} />
-                      </li>
-                    ))}
-                  </ul>
+            {visibleCertificationsTraining.length > 0 && (
+              <div className="mb-3">
+                <div className="text-xs font-mono uppercase text-steel-grey mb-1">
+                  {t('resume.sections.certifications')}
                 </div>
-              )}
+                <ul className="list-disc list-inside space-y-1 text-sm">
+                  {visibleCertificationsTraining.map((cert, i) => (
+                    <li key={i} className="text-ink-soft">
+                      <HighlightedText text={cert} keywords={keywords} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </Section>
         )}
       </div>

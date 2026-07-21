@@ -25,6 +25,7 @@ import {
 import { PersonalInfoForm } from './forms/personal-info-form';
 import { SummaryForm } from './forms/summary-form';
 import { ExperienceForm } from './forms/experience-form';
+import { ResearchForm } from './forms/research-form';
 import { EducationForm } from './forms/education-form';
 import { ProjectsForm } from './forms/projects-form';
 import { AdditionalForm } from './forms/additional-form';
@@ -39,22 +40,30 @@ import {
   getSectionMeta,
   getAllSections,
   createCustomSection,
+  resolveSectionColumn,
+  isTwoColumnTemplate,
+  type SectionColumn,
   DEFAULT_SECTION_META,
 } from '@/lib/utils/section-helpers';
+import type { TemplateType } from '@/lib/types/template-settings';
 import { useTranslations } from '@/lib/i18n';
 
 interface ResumeFormProps {
   resumeData: ResumeData;
   onUpdate: (data: ResumeData) => void;
   isTailoredResume?: boolean;
+  /** Active template — drives whether the per-section column toggle is shown. */
+  template?: TemplateType;
 }
 
 export const ResumeForm: React.FC<ResumeFormProps> = ({
   resumeData,
   onUpdate,
   isTailoredResume = false,
+  template,
 }) => {
   const { t } = useTranslations();
+  const showColumnControl = isTwoColumnTemplate(template);
 
   // Get section metadata, falling back to defaults
   const allSections = getSectionMeta(resumeData);
@@ -132,6 +141,13 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({
     const updatedSections = allSections.map((s) =>
       s.id === sectionId ? { ...s, isVisible: !s.isVisible } : s
     );
+    handleSectionMetaUpdate(updatedSections);
+  };
+
+  // Handler for moving a section between the main column and the sidebar
+  // (two-column templates only).
+  const handleSetColumn = (sectionId: string, column: SectionColumn) => {
+    const updatedSections = allSections.map((s) => (s.id === sectionId ? { ...s, column } : s));
     handleSectionMetaUpdate(updatedSections);
   };
 
@@ -244,6 +260,14 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({
             />
           );
 
+        case 'research':
+          return (
+            <ResearchForm
+              data={resumeData.research || []}
+              onChange={(data) => onUpdate({ ...resumeData, research: data })}
+            />
+          );
+
         case 'education':
           return (
             <EducationForm
@@ -306,6 +330,9 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({
         isFirst={isFirst}
         isLast={isLast}
         canDelete={true}
+        showColumnControl={showColumnControl}
+        column={resolveSectionColumn(section, template)}
+        onSetColumn={(column) => handleSetColumn(section.id, column)}
       >
         {renderContent()}
       </SectionHeader>
@@ -384,6 +411,9 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({
         isFirst={isFirst}
         isLast={isLast}
         canDelete={true}
+        showColumnControl={showColumnControl}
+        column={resolveSectionColumn(section, template)}
+        onSetColumn={(column) => handleSetColumn(section.id, column)}
       >
         {renderContent()}
       </SectionHeader>

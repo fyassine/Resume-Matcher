@@ -55,6 +55,7 @@ export function PaginatedPreview({
     () => ({
       summary: t('resume.sections.summary'),
       experience: t('resume.sections.experience'),
+      research: t('resume.sections.research'),
       education: t('resume.sections.education'),
       projects: t('resume.sections.projects'),
       certifications: t('resume.sections.certifications'),

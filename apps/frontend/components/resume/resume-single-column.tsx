@@ -16,6 +16,7 @@ interface ResumeSingleColumnProps {
   data: ResumeData;
   showContactIcons?: boolean;
   additionalSectionLabels?: Partial<AdditionalSectionLabels>;
+  compactProjectLinks?: boolean;
 }
 
 /**
@@ -30,11 +31,13 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
   data,
   showContactIcons = false,
   additionalSectionLabels,
+  compactProjectLinks = false,
 }) => {
   const {
     personalInfo,
     summary,
     workExperience,
+    research,
     education,
     personalProjects,
     hobbies,
@@ -204,52 +207,50 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
           </div>
         );
 
-      case 'personalProjects':
-        if (!personalProjects || personalProjects.length === 0) return null;
+      case 'research':
+        if (!research || research.length === 0) return null;
         return (
           <div key={section.id} className={baseStyles['resume-section']}>
             <h3 className={baseStyles['resume-section-title']}>{section.displayName}</h3>
             <div className={baseStyles['resume-items']}>
-              {personalProjects.map((project) => (
-                <div key={project.id} className={baseStyles['resume-item']}>
+              {research.map((exp) => (
+                <div key={exp.id} className={baseStyles['resume-item']}>
                   <div
                     className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
                   >
-                    <div className="flex items-baseline gap-2">
-                      <h4 className={baseStyles['resume-item-title']}>{project.name}</h4>
-                      {(project.github || project.website) && (
-                        <span className="flex gap-1.5">
-                          {project.github && (
+                    <div className="flex items-start gap-2 min-w-0">
+                      <h4 className={`${baseStyles['resume-item-title']} min-w-0`}>{exp.title}</h4>
+                      {(exp.github || exp.website) && (
+                        <span className="flex gap-1.5 shrink-0">
+                          {exp.github && (
                             <a
                               href={
-                                project.github.startsWith('http')
-                                  ? project.github
-                                  : `https://${project.github}`
+                                exp.github.startsWith('http') ? exp.github : `https://${exp.github}`
                               }
                               target="_blank"
                               rel="noopener noreferrer"
                               className={baseStyles['resume-link-pill']}
                             >
                               <Github size={10} />
-                              {project.github
+                              {exp.github
                                 .replace(/^https?:\/\//, '')
                                 .replace(/^www\./, '')
                                 .replace(/\/$/, '')}
                             </a>
                           )}
-                          {project.website && (
+                          {exp.website && (
                             <a
                               href={
-                                project.website.startsWith('http')
-                                  ? project.website
-                                  : `https://${project.website}`
+                                exp.website.startsWith('http')
+                                  ? exp.website
+                                  : `https://${exp.website}`
                               }
                               target="_blank"
                               rel="noopener noreferrer"
                               className={baseStyles['resume-link-pill']}
                             >
                               <ExternalLink size={10} />
-                              {project.website
+                              {exp.website
                                 .replace(/^https?:\/\//, '')
                                 .replace(/^www\./, '')
                                 .replace(/\/$/, '')}
@@ -258,24 +259,21 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
                         </span>
                       )}
                     </div>
-                    {project.years && (
-                      <span className={`${baseStyles['resume-date']} ml-4`}>
-                        {formatDateRange(project.years)}
-                      </span>
-                    )}
+                    <span className={`${baseStyles['resume-date']} ml-4 shrink-0`}>
+                      {formatDateRange(exp.years)}
+                    </span>
                   </div>
-                  {project.role && (
-                    <div
-                      className={`${baseStyles['resume-row']} ${baseStyles['resume-item-subtitle']}`}
-                    >
-                      <span>{project.role}</span>
-                    </div>
-                  )}
-                  {project.description && project.description.length > 0 && (
+                  <div
+                    className={`flex justify-between items-center ${baseStyles['resume-row']} ${baseStyles['resume-item-subtitle']}`}
+                  >
+                    <span>{exp.company}</span>
+                    {exp.location && <span>{exp.location}</span>}
+                  </div>
+                  {exp.description && exp.description.length > 0 && (
                     <ul
                       className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-sm']}`}
                     >
-                      {project.description.map((desc, index) => (
+                      {exp.description.map((desc, index) => (
                         <li key={index} className="flex">
                           <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
                           <span>
@@ -287,6 +285,92 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
                   )}
                 </div>
               ))}
+            </div>
+          </div>
+        );
+
+      case 'personalProjects':
+        if (!personalProjects || personalProjects.length === 0) return null;
+        return (
+          <div key={section.id} className={baseStyles['resume-section']}>
+            <h3 className={baseStyles['resume-section-title']}>{section.displayName}</h3>
+            <div className={baseStyles['resume-items']}>
+              {personalProjects.map((project) => {
+                // The project name is always the hyperlink — GitHub takes
+                // priority (GitHub icon), else the website (globe).
+                const githubHref = project.github
+                  ? project.github.startsWith('http')
+                    ? project.github
+                    : `https://${project.github}`
+                  : null;
+                const websiteHref = project.website
+                  ? project.website.startsWith('http')
+                    ? project.website
+                    : `https://${project.website}`
+                  : null;
+                const projectHref = githubHref ?? websiteHref;
+                const LinkIcon = githubHref ? Github : Globe;
+                const title = projectHref ? (
+                  <a
+                    href={projectHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={baseStyles['resume-link']}
+                  >
+                    <LinkIcon size={10} className="inline-block align-[-0.125em] mr-1 shrink-0" />
+                    {project.name}
+                  </a>
+                ) : (
+                  project.name
+                );
+
+                // Compact mode: show only the hyperlinked title.
+                if (compactProjectLinks) {
+                  return (
+                    <div key={project.id} className={baseStyles['resume-item']}>
+                      <h4 className={baseStyles['resume-item-title']}>{title}</h4>
+                    </div>
+                  );
+                }
+
+                // Default: hyperlinked title with the date range on the right,
+                // plus role and description, mirroring experience entries.
+                return (
+                  <div key={project.id} className={baseStyles['resume-item']}>
+                    <div
+                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                    >
+                      <h4 className={baseStyles['resume-item-title']}>{title}</h4>
+                      {project.years && (
+                        <span className={`${baseStyles['resume-date']} ml-4`}>
+                          {formatDateRange(project.years)}
+                        </span>
+                      )}
+                    </div>
+                    {project.role && (
+                      <div
+                        className={`${baseStyles['resume-row']} ${baseStyles['resume-item-subtitle']}`}
+                      >
+                        <span>{project.role}</span>
+                      </div>
+                    )}
+                    {project.description && project.description.length > 0 && (
+                      <ul
+                        className={`ml-4 ${baseStyles['resume-list']} ${baseStyles['resume-text-sm']}`}
+                      >
+                        {project.description.map((desc, index) => (
+                          <li key={index} className="flex">
+                            <span className="mr-1.5 flex-shrink-0">•&nbsp;</span>
+                            <span>
+                              <SafeHtml html={desc} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         );
@@ -313,7 +397,11 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
                     <span>{edu.degree}</span>
                   </div>
                   {edu.description && (
-                    <p className={baseStyles['resume-text-sm']}>{edu.description}</p>
+                    <SafeHtml
+                      as="div"
+                      html={edu.description}
+                      className={baseStyles['resume-text-sm']}
+                    />
                   )}
                 </div>
               ))}
@@ -505,11 +593,26 @@ const AdditionalSection: React.FC<{
   if (!additional) return null;
 
   const {
-    technicalSkills = [],
-    languages = [],
-    certificationsTraining = [],
-    awards = [],
+    technicalSkills: rawTechnicalSkills = [],
+    languages: rawLanguages = [],
+    certificationsTraining: rawCertificationsTraining = [],
+    awards: rawAwards = [],
   } = additional;
+
+  // Drop blank/whitespace-only entries so empty lines (e.g. from editing in the
+  // builder) never render in the resume or PDF (issue #763).
+  const technicalSkills = rawTechnicalSkills.filter(
+    (item): item is string => typeof item === 'string' && item.trim() !== ''
+  );
+  const languages = rawLanguages.filter(
+    (item): item is string => typeof item === 'string' && item.trim() !== ''
+  );
+  const certificationsTraining = rawCertificationsTraining.filter(
+    (item): item is string => typeof item === 'string' && item.trim() !== ''
+  );
+  const awards = rawAwards.filter(
+    (item): item is string => typeof item === 'string' && item.trim() !== ''
+  );
 
   const mergedLabels: AdditionalSectionLabels = {
     technicalSkills: labels?.technicalSkills ?? 'Technical Skills:',

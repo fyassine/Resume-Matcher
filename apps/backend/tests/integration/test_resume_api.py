@@ -39,7 +39,7 @@ def mock_resume_record(sample_resume):
 class TestGetResume:
     """GET /api/v1/resumes?resume_id=..."""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_fetch_existing_resume(self, mock_db, client, mock_resume_record):
         mock_db.get_resume.return_value = mock_resume_record
         async with client:
@@ -50,7 +50,7 @@ class TestGetResume:
         assert data["processed_resume"] is not None
         assert data["processed_resume"]["summary"] != ""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_fetch_nonexistent_returns_404(self, mock_db, client):
         mock_db.get_resume.return_value = None
         async with client:
@@ -61,7 +61,7 @@ class TestGetResume:
 class TestListResumes:
     """GET /api/v1/resumes/list"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_list_excludes_master_by_default(self, mock_db, client):
         mock_db.list_resumes.return_value = [
             {"resume_id": "master", "is_master": True, "created_at": "2026-01-01", "updated_at": "2026-01-01"},
@@ -74,7 +74,7 @@ class TestListResumes:
         assert len(data) == 1
         assert data[0]["resume_id"] == "tailored-1"
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_list_includes_master_when_requested(self, mock_db, client):
         mock_db.list_resumes.return_value = [
             {"resume_id": "master", "is_master": True, "created_at": "2026-01-01", "updated_at": "2026-01-01"},
@@ -90,14 +90,14 @@ class TestListResumes:
 class TestDeleteResume:
     """DELETE /api/v1/resumes/{resume_id}"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_delete_existing_resume(self, mock_db, client):
         mock_db.delete_resume.return_value = True
         async with client:
             resp = await client.delete("/api/v1/resumes/res-123")
         assert resp.status_code == 200
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_delete_nonexistent_returns_404(self, mock_db, client):
         mock_db.delete_resume.return_value = False
         async with client:
@@ -108,7 +108,7 @@ class TestDeleteResume:
 class TestUpdateTitle:
     """PATCH /api/v1/resumes/{resume_id}/title"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_title(self, mock_db, client, mock_resume_record):
         mock_db.get_resume.return_value = mock_resume_record
         mock_db.update_resume.return_value = {**mock_resume_record, "title": "New Title"}
@@ -116,7 +116,7 @@ class TestUpdateTitle:
             resp = await client.patch("/api/v1/resumes/res-123/title", json={"title": "New Title"})
         assert resp.status_code == 200
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_title_nonexistent_returns_404(self, mock_db, client):
         mock_db.get_resume.return_value = None
         async with client:
@@ -127,7 +127,7 @@ class TestUpdateTitle:
 class TestUpdateCoverLetter:
     """PATCH /api/v1/resumes/{resume_id}/cover-letter"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_cover_letter(self, mock_db, client, mock_resume_record):
         mock_db.get_resume.return_value = mock_resume_record
         mock_db.update_resume.return_value = {**mock_resume_record, "cover_letter": "Dear hiring manager..."}
@@ -139,7 +139,7 @@ class TestUpdateCoverLetter:
 class TestUpdateOutreachMessage:
     """PATCH /api/v1/resumes/{resume_id}/outreach-message"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_outreach(self, mock_db, client, mock_resume_record):
         mock_db.get_resume.return_value = mock_resume_record
         mock_db.update_resume.return_value = {**mock_resume_record, "outreach_message": "Hi, I saw your posting..."}
@@ -148,11 +148,101 @@ class TestUpdateOutreachMessage:
         assert resp.status_code == 200
 
 
+SAMPLE_TEMPLATE_SETTINGS = {
+    "template": "modern-sidebar",
+    "pageSize": "A4",
+    "margins": {"top": 10, "bottom": 10, "left": 10, "right": 10},
+    "spacing": {"section": 3, "item": 2, "lineHeight": 3},
+    "fontSize": {"base": 5, "headerScale": 3, "headerFont": "serif", "bodyFont": "sans-serif"},
+    "compactMode": False,
+    "showContactIcons": False,
+    "showPhoto": True,
+    "accentColor": "blue",
+    "compactProjectLinks": False,
+    "sidebar": {
+        "spacing": {"section": 3, "item": 2, "lineHeight": 3},
+        "fontSize": {"base": 5, "headerScale": 3},
+    },
+    "photoLinksGap": 0,
+}
+
+
+class TestUpdateTemplateSettings:
+    """PATCH /api/v1/resumes/{resume_id}/template-settings"""
+
+    @patch("app.routers.resumes.db")
+    async def test_update_template_settings(self, mock_db, client, mock_resume_record):
+        mock_db.get_resume.return_value = mock_resume_record
+        mock_db.update_resume.return_value = {
+            **mock_resume_record,
+            "template_settings": SAMPLE_TEMPLATE_SETTINGS,
+        }
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/res-123/template-settings",
+                json={"settings": SAMPLE_TEMPLATE_SETTINGS},
+            )
+        assert resp.status_code == 200
+        mock_db.update_resume.assert_called_once_with(
+            "res-123", {"template_settings": SAMPLE_TEMPLATE_SETTINGS}
+        )
+
+    @patch("app.routers.resumes.db")
+    async def test_update_template_settings_nonexistent_returns_404(self, mock_db, client):
+        mock_db.get_resume.return_value = None
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/nonexistent/template-settings",
+                json={"settings": SAMPLE_TEMPLATE_SETTINGS},
+            )
+        assert resp.status_code == 404
+
+    @patch("app.routers.resumes.db")
+    async def test_update_template_settings_rejects_invalid_template(
+        self, mock_db, client, mock_resume_record
+    ):
+        mock_db.get_resume.return_value = mock_resume_record
+        invalid_settings = {**SAMPLE_TEMPLATE_SETTINGS, "template": "not-a-real-template"}
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/res-123/template-settings",
+                json={"settings": invalid_settings},
+            )
+        assert resp.status_code == 422
+
+    @patch("app.routers.resumes.db")
+    async def test_get_resume_returns_stored_template_settings(
+        self, mock_db, client, mock_resume_record
+    ):
+        mock_db.get_resume.return_value = {
+            **mock_resume_record,
+            "template_settings": SAMPLE_TEMPLATE_SETTINGS,
+        }
+        async with client:
+            resp = await client.get("/api/v1/resumes", params={"resume_id": "res-123"})
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["template_settings"]["template"] == "modern-sidebar"
+
+    @patch("app.routers.resumes.db")
+    async def test_get_resume_discards_corrupt_template_settings(
+        self, mock_db, client, mock_resume_record
+    ):
+        mock_db.get_resume.return_value = {
+            **mock_resume_record,
+            "template_settings": {"template": "swiss-single"},  # missing required fields
+        }
+        async with client:
+            resp = await client.get("/api/v1/resumes", params={"resume_id": "res-123"})
+        assert resp.status_code == 200
+        assert resp.json()["data"]["template_settings"] is None
+
+
 class TestRetryProcessing:
     """POST /api/v1/resumes/{resume_id}/retry-processing"""
 
     @patch("app.routers.resumes.parse_resume_to_json", new_callable=AsyncMock)
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_retry_successful(self, mock_db, mock_parse, client, mock_resume_record, sample_resume):
         failed_record = {**mock_resume_record, "processing_status": "failed"}
         mock_db.get_resume.return_value = failed_record
@@ -164,7 +254,7 @@ class TestRetryProcessing:
         data = resp.json()
         assert data["processing_status"] == "ready"
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_retry_not_failed_returns_400(self, mock_db, client, mock_resume_record):
         # processing_status is "ready", not "failed"
         mock_db.get_resume.return_value = mock_resume_record

@@ -20,7 +20,7 @@ import { EnrichmentModal } from '@/components/enrichment/enrichment-modal';
 import { useTranslations } from '@/lib/i18n';
 import { withLocalizedDefaultSections } from '@/lib/utils/section-helpers';
 import { useLanguage } from '@/lib/context/language-context';
-import { downloadBlobAsFile, openUrlInNewTab, sanitizeFilename } from '@/lib/utils/download';
+import { buildResumeFilename, downloadBlobAsFile, openUrlInNewTab } from '@/lib/utils/download';
 
 type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
@@ -53,7 +53,10 @@ export default function ResumeViewerPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setProfilePhoto(localStorage.getItem('profile_photo'));
-    const saved = localStorage.getItem('resume_builder_settings');
+    // Prefer this resume's saved settings; fall back to the global key.
+    const saved =
+      (resumeId && localStorage.getItem(`resume_builder_settings_${resumeId}`)) ??
+      localStorage.getItem('resume_builder_settings');
     if (saved) {
       try {
         setTemplateSettings(JSON.parse(saved) as TemplateSettings);
@@ -61,7 +64,7 @@ export default function ResumeViewerPage() {
         // ignore corrupt entry, use defaults
       }
     }
-  }, []);
+  }, [resumeId]);
 
   const resumeWithPhoto = useMemo(() => {
     if (!resumeData) return null;
@@ -103,6 +106,18 @@ export default function ResumeViewerPage() {
 
         // Capture title for editable display (always set to clear stale state)
         setResumeTitle(data.title ?? null);
+
+        // Server-persisted template settings are the durable source of truth
+        // (survives cleared browser data / a different device); the backend
+        // always returns either a fully-valid settings object or null, so no
+        // merge/migration is needed here like the localStorage path below.
+        if (data.template_settings) {
+          setTemplateSettings(data.template_settings);
+          localStorage.setItem(
+            `resume_builder_settings_${resumeId}`,
+            JSON.stringify(data.template_settings)
+          );
+        }
 
         // Prioritize processed_resume if available (structured JSON)
         if (data.processed_resume) {
@@ -186,14 +201,29 @@ export default function ResumeViewerPage() {
   const handleDownload = async () => {
     setIsDownloading(true);
     try {
-      const blob = await downloadResumePdf(resumeId, undefined, uiLanguage);
-      const filename = sanitizeFilename(resumeTitle, resumeId, 'resume');
+      const blob = await downloadResumePdf(
+        resumeId,
+        templateSettings,
+        uiLanguage,
+        profilePhoto ?? undefined,
+        resumeData ?? undefined
+      );
+      const userName = resumeData?.personalInfo?.name?.trim() || null;
+      const targetCompany = resumeData?.personalInfo?.targetCompany?.trim() || null;
+      const targetJobTitle = resumeData?.personalInfo?.targetJobTitle?.trim() || null;
+      const filename = buildResumeFilename(
+        userName,
+        targetCompany,
+        resumeId,
+        'resume',
+        targetJobTitle
+      );
       downloadBlobAsFile(blob, filename);
       setShowDownloadSuccessDialog(true);
     } catch (err) {
       console.error('Failed to download resume:', err);
       if (err instanceof TypeError && err.message.includes('Failed to fetch')) {
-        const fallbackUrl = getResumePdfUrl(resumeId, undefined, uiLanguage);
+        const fallbackUrl = getResumePdfUrl(resumeId, templateSettings, uiLanguage);
         const didOpen = openUrlInNewTab(fallbackUrl);
         if (!didOpen) {
           alert(t('common.popupBlocked', { url: fallbackUrl }));
