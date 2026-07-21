@@ -275,7 +275,10 @@
       "stats": {
         "keywordsExtracted": "{count} palavras-chave extraídas",
         "matchesFound": "{count} correspondências encontradas",
-        "matchRateLabel": "Taxa de Correspondência:"
+        "matchRateLabel": "Taxa de Correspondência:",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {
@@ -348,6 +351,20 @@
           "github": "github.com/usuario/projeto",
           "website": "https://projeto-demo.com",
           "description": "Detalhe do projeto..."
+        }
+      },
+      "hobbies": {
+        "addHobby": "Adicionar Hobby",
+        "addFirstHobby": "Adicionar Primeiro Hobby",
+        "fields": {
+          "name": "Nome do Hobby",
+          "where": "Onde"
+        },
+        "placeholders": {
+          "name": "Fotografia",
+          "where": "Clube / Cidade / Organização",
+          "years": "Jan 2020 - Presente",
+          "description": "O que você fez ou aprendeu..."
         }
       }
     },
@@ -787,6 +804,7 @@
       "skills": "Habilidades e Prêmios",
       "certifications": "Treinamentos e Certificações",
       "skillsOnly": "Habilidades",
+      "hobbies": "Hobbies",
       "languages": "Idiomas",
       "awards": "Prêmios",
       "links": "Links"

@@ -19,7 +19,7 @@ def get_language_name(code: str) -> str:
 RESUME_SCHEMA_EXAMPLE = """{
   "personalInfo": {
     "name": "John Doe",
-    "title": "Software Engineer",
+    "targetJobTitle": "Software Engineer",
     "email": "john@example.com",
     "phone": "+1-555-0100",
     "location": "San Francisco, CA",
@@ -35,9 +35,26 @@ RESUME_SCHEMA_EXAMPLE = """{
       "company": "Tech Corp",
       "location": "San Francisco, CA",
       "years": "Jan 2020 - Present",
+      "github": null,
+      "website": null,
       "description": [
         "Led development of microservices architecture",
         "Improved system performance by 40%"
+      ]
+    }
+  ],
+  "research": [
+    {
+      "id": 1,
+      "title": "Graduate Research Assistant",
+      "company": "Stanford AI Lab",
+      "location": "Stanford, CA",
+      "years": "Sep 2018 - Jun 2020",
+      "github": null,
+      "website": null,
+      "description": [
+        "Investigated deep learning methods for medical imaging",
+        "Co-authored 2 peer-reviewed publications"
       ]
     }
   ],
@@ -98,9 +115,26 @@ IMPROVE_SCHEMA_EXAMPLE = """{
       "company": "Tech Corp",
       "location": "San Francisco, CA",
       "years": "Jan 2020 - Present",
+      "github": null,
+      "website": null,
       "description": [
         "Led development of microservices architecture",
         "Improved system performance by 40%"
+      ]
+    }
+  ],
+  "research": [
+    {
+      "id": 1,
+      "title": "Graduate Research Assistant",
+      "company": "Stanford AI Lab",
+      "location": "Stanford, CA",
+      "years": "Sep 2018 - Jun 2020",
+      "github": null,
+      "website": null,
+      "description": [
+        "Investigated deep learning methods for medical imaging",
+        "Co-authored 2 peer-reviewed publications"
       ]
     }
   ],
@@ -153,7 +187,7 @@ IMPROVE_SCHEMA_EXAMPLE = """{
 
 PARSE_RESUME_PROMPT = """Parse this resume into JSON. Output ONLY the JSON object, no other text.
 
-Map content to standard sections when possible. For non-standard sections (like Publications, Volunteer Work, Research, Hobbies), add them to customSections with an appropriate type.
+Map content to standard sections when possible. Research / academic positions (research assistant, postdoc, lab roles) go in the top-level "research" array, which uses the same item shape as workExperience (title, company = institution/lab, location, years, description). For other non-standard sections (like Publications, Volunteer Work, Hobbies), add them to customSections with an appropriate type.
 
 Example output format:
 {schema}
@@ -471,13 +505,16 @@ RULES:
 8. Do not use em dash characters
 9. Keep changes minimal and targeted; do not rewrite content that already aligns well
 10. Exception to rule 2: you may add a skill only if it appears in the verified skill targets below
-11. By DEFAULT, scan the summary and every work, project, and education description for content that already demonstrates a job-description keyword or skill, and reframe that text using the job description's terminology where it is not already phrased that way (per rule 9, leave content that already aligns well), while preserving the candidate's actual accomplishment. Do NOT add new work, metrics, or responsibilities; only restate existing content in the JD's language, and verify every reframe stays factually accurate.
-12. Preserve original capitalization, especially for proper nouns, technical terms (e.g., REST, API, AWS), and acronyms. Do not change the casing of words that were capitalized in the original.
+11. By DEFAULT, scan the summary and every work, research, project, and education description for content that already demonstrates a job-description keyword or skill, and reframe that text using the job description's terminology where it is not already phrased that way (per rule 9, leave content that already aligns well), while preserving the candidate's actual accomplishment. Do NOT add new work, metrics, or responsibilities; only restate existing content in the JD's language, and verify every reframe stays factually accurate.
+12. Improve work, research, and project bullets around the verified skill targets when the original text supports that alignment
+13. Preserve original capitalization, especially for proper nouns, technical terms (e.g., REST, API, AWS), and acronyms. Do not change the casing of words that were capitalized in the original.
 
 PATHS you can target:
 - "summary" — the resume summary text
 - "workExperience[i].description[j]" — a specific bullet (i = entry index, j = bullet index)
 - "workExperience[i].description" — append a new bullet (action: "append")
+- "research[i].description[j]" — a specific research bullet
+- "research[i].description" — append a new research bullet (action: "append")
 - "personalProjects[i].description[j]" — a specific project bullet
 - "personalProjects[i].description" — append a new project bullet (action: "append")
 - "education[i].description" — the education entry's description text (replace only; it is a single string, not a list)

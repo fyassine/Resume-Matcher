@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next';
 
-const BACKEND_ORIGIN = process.env.BACKEND_ORIGIN || 'http://127.0.0.1:8000';
+const BACKEND_ORIGIN = process.env.BACKEND_ORIGIN || 'http://localhost:8000';
 
 // Request timeout (ms) for the API proxy. MUST match the backend's
 // REQUEST_TIMEOUT_SECONDS and the client AbortController (lib/api/client.ts) —

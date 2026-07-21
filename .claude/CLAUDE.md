@@ -31,6 +31,7 @@ Before exploring code, read [docs/agent/README.md](../docs/agent/README.md) for 
 4. **Run `npm run format`** (Prettier) before committing
 5. **Log detailed errors server-side**, return generic messages to clients
 6. **Do NOT modify** `.github/workflows/` files without explicit request
+7. **i18n: English only** — only modify `messages/en.json`. Do NOT touch `es.json`, `zh.json`, `ja.json`, or `pt-BR.json`; those locales are not maintained.
 
 ---
 

@@ -1,6 +1,7 @@
 """Resume management endpoints."""
 
 import asyncio
+import base64
 import copy
 import hashlib
 import json
@@ -13,11 +14,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
+
+from app.photo_store import temp_photos, temp_resume_data
 
 from app.config_cache import get_content_language, load_config as _load_config
 from app.database import db
-from app.pdf import render_resume_pdf, PDFRenderError
+from app.pdf import render_resume_pdf, render_resume_page_images, PDFRenderError
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -37,11 +40,13 @@ from app.schemas import (
     ResumeSummary,
     ResumeUploadResponse,
     RawResume,
+    UpdateApplicationStatusRequest,
     UpdateCoverLetterRequest,
     UpdateOutreachMessageRequest,
     UpdateTitleRequest,
     normalize_resume_data,
 )
+from datetime import datetime, timezone
 from app.services.parser import parse_document, parse_resume_to_json, restore_dates_from_markdown
 from app.services.improver import (
     MONTH_PATTERN,
@@ -159,13 +164,28 @@ def _normalize_personal_info_value(value: Any) -> str:
     )
 
 
+# Fields that are only populated during tailoring and are legitimately absent
+# (or null) on the master resume. The personalInfo validator must not compare
+# these — they will always differ between master (null/absent) and improved
+# (set by the tailor flow or defaulted by Pydantic). Also includes legacy
+# snake_case variants produced by the old PDF parser.
+_TAILORED_ONLY_PERSONAL_INFO_FIELDS: frozenset[str] = frozenset({
+    "targetJobTitle",
+    "targetCompany",
+    "motivation",
+    "applicationFormLink",
+    "target_job_title",   # legacy snake_case from old parser
+    "target_company",     # legacy snake_case from old parser
+})
+
+
 def _raise_improve_error(
     action: str,
     stage: str,
     error: Exception,
     detail: str,
 ) -> NoReturn:
-    logger.error("Resume %s failed during %s: %s", action, stage, error)
+    logger.error("Resume %s failed during %s: %s", action, stage, error, exc_info=error)
     raise HTTPException(status_code=500, detail=detail)
 
 
@@ -216,7 +236,7 @@ def _restore_original_dates(
 
     result = copy.deepcopy(improved_data)
 
-    for section_key in ("workExperience", "education", "personalProjects"):
+    for section_key in ("workExperience", "research", "education", "personalProjects"):
         orig_entries = original_data.get(section_key, [])
         result_entries = result.get(section_key, [])
         for idx, orig_entry in enumerate(orig_entries):
@@ -328,7 +348,68 @@ def _preserve_original_skills(
             logger.info("Restored %d dropped items in additional.%s", restored, field)
         result_additional[field] = current_items
 
+    _preserve_original_skill_categories(orig_additional, result_additional)
+
     return result
+
+
+def _preserve_original_skill_categories(
+    orig_additional: dict[str, Any],
+    result_additional: dict[str, Any],
+) -> None:
+    """Restore any categorized skills dropped by the LLM.
+
+    Mirrors the flat-list safety net: no original skill in
+    ``additional.skillCategories`` is ever lost. If the LLM dropped the field
+    entirely the originals are restored wholesale; otherwise dropped skills are
+    appended back into their original category (matched by name).
+    """
+    orig_categories = orig_additional.get("skillCategories", [])
+    if not isinstance(orig_categories, list) or not orig_categories:
+        return
+
+    result_categories = result_additional.get("skillCategories", [])
+    if not isinstance(result_categories, list) or not result_categories:
+        result_additional["skillCategories"] = copy.deepcopy(orig_categories)
+        logger.info("Restored dropped additional.skillCategories")
+        return
+
+    # Index result categories by case-insensitive name.
+    result_by_name: dict[str, dict[str, Any]] = {}
+    for cat in result_categories:
+        if isinstance(cat, dict):
+            result_by_name[str(cat.get("name", "")).casefold()] = cat
+
+    restored = 0
+    for orig_cat in orig_categories:
+        if not isinstance(orig_cat, dict):
+            continue
+        orig_skills = orig_cat.get("skills", [])
+        if not isinstance(orig_skills, list) or not orig_skills:
+            continue
+
+        name_key = str(orig_cat.get("name", "")).casefold()
+        target = result_by_name.get(name_key)
+        if target is None:
+            # Whole category dropped — restore it.
+            result_categories.append(copy.deepcopy(orig_cat))
+            result_by_name[name_key] = result_categories[-1]
+            restored += len(orig_skills)
+            continue
+
+        current_skills = target.get("skills", [])
+        if not isinstance(current_skills, list):
+            current_skills = []
+        current_lower = {s.casefold() for s in current_skills if isinstance(s, str)}
+        for skill in orig_skills:
+            if isinstance(skill, str) and skill.casefold() not in current_lower:
+                current_skills.append(skill)
+                current_lower.add(skill.casefold())
+                restored += 1
+        target["skills"] = current_skills
+
+    if restored:
+        logger.info("Restored %d dropped categorized skills", restored)
 
 
 def _protect_custom_sections(
@@ -474,7 +555,9 @@ def _validate_confirm_payload(
         raise ValueError(
             f"Improved personalInfo is not a dict: {type(improved_info).__name__}"
         )
-    fields = set(original_info.keys()) | set(improved_info.keys())
+    fields = (
+        set(original_info.keys()) | set(improved_info.keys())
+    ) - _TAILORED_ONLY_PERSONAL_INFO_FIELDS
     mismatches = [
         field
         for field in sorted(fields)
@@ -541,6 +624,42 @@ async def _generate_auxiliary_messages(
 
 
 router = APIRouter(prefix="/resumes", tags=["Resumes"])
+
+
+class PdfDownloadRequest(BaseModel):
+    """Settings for PDF generation passed via POST body to avoid URL length limits."""
+
+    template: str = "swiss-single"
+    page_size: str = "A4"
+    margin_top: int = 10
+    margin_bottom: int = 10
+    margin_left: int = 10
+    margin_right: int = 10
+    section_spacing: int = 3
+    item_spacing: int = 2
+    line_height: int = 3
+    font_size: int = 5
+    header_scale: int = 3
+    header_font: str = "serif"
+    body_font: str = "sans-serif"
+    compact_mode: bool = False
+    show_contact_icons: bool = False
+    show_photo: bool = True
+    accent_color: str = "blue"
+    compact_project_links: bool = False
+    # Sidebar (right column) overrides — Compact Sidebar template.
+    sidebar_section_spacing: int = 3
+    sidebar_item_spacing: int = 2
+    sidebar_line_height: int = 3
+    sidebar_font_size: int = 5
+    sidebar_header_scale: int = 3
+    lang: str | None = None
+    photo_url: str | None = None
+    # Live (possibly unsaved) resume content. When present, the render uses this
+    # instead of the DB copy so the output reflects the user's current edits and
+    # matches the server-rendered preview exactly.
+    resume_data: dict[str, Any] | None = None
+
 
 ALLOWED_TYPES = {
     "application/pdf",
@@ -695,19 +814,25 @@ async def list_resumes(include_master: bool = Query(False)) -> ResumeListRespons
 
     resumes.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
 
-    summaries = [
-        ResumeSummary(
-            resume_id=resume["resume_id"],
-            filename=resume.get("filename"),
-            is_master=resume.get("is_master", False),
-            parent_id=resume.get("parent_id"),
-            processing_status=resume.get("processing_status", "pending"),
-            created_at=resume.get("created_at", ""),
-            updated_at=resume.get("updated_at", ""),
-            title=resume.get("title"),
+    summaries = []
+    for resume in resumes:
+        personal_info = (resume.get("processed_data") or {}).get("personalInfo") or {}
+        summaries.append(
+            ResumeSummary(
+                resume_id=resume["resume_id"],
+                filename=resume.get("filename"),
+                is_master=resume.get("is_master", False),
+                parent_id=resume.get("parent_id"),
+                processing_status=resume.get("processing_status", "pending"),
+                created_at=resume.get("created_at", ""),
+                updated_at=resume.get("updated_at", ""),
+                title=resume.get("title"),
+                targetJobTitle=personal_info.get("targetJobTitle"),
+                targetCompany=personal_info.get("targetCompany"),
+                application_status=resume.get("application_status", "not_applied"),
+                applied_at=resume.get("applied_at"),
+            )
         )
-        for resume in resumes
-    ]
 
     return ResumeListResponse(request_id=str(uuid4()), data=summaries)
 
@@ -731,7 +856,7 @@ async def improve_resume_preview_endpoint(
     language = get_content_language()
     prompt_id = request.prompt_id or _get_default_prompt_id()
 
-    stage = "load_job_keywords"
+    stage_ref: list[str] = ["load_job_keywords"]
     detail = "Failed to preview resume. Please try again."
     try:
         return await asyncio.wait_for(
@@ -741,6 +866,7 @@ async def improve_resume_preview_endpoint(
                 job=job,
                 language=language,
                 prompt_id=prompt_id,
+                stage_ref=stage_ref,
             ),
             timeout=settings.request_timeout_seconds,
         )
@@ -761,7 +887,7 @@ async def improve_resume_preview_endpoint(
             ),
         )
     except Exception as e:
-        _raise_improve_error("preview", stage, e, detail)
+        _raise_improve_error("preview", stage_ref[0], e, detail)
 
 
 async def _improve_preview_flow(
@@ -771,8 +897,10 @@ async def _improve_preview_flow(
     job: dict[str, Any],
     language: str,
     prompt_id: str,
+    stage_ref: list[str],
 ) -> ImproveResumeResponse:
     """Inner flow for improve/preview, extracted so it can be wrapped in wait_for."""
+    stage_ref[0] = "load_job_keywords"
     job_keywords = job.get("job_keywords")
     job_keywords_hash = job.get("job_keywords_hash")
     content_hash = _hash_job_content(job["content"])
@@ -846,6 +974,7 @@ async def _improve_preview_flow(
             logger.warning("Skill target planning failed, continuing without it: %s", e)
             response_warnings.append("Skill target planning failed")
 
+        stage_ref[0] = "generate_diffs"
         diff_result = await generate_resume_diffs(
             original_resume=resume["content"],
             job_description=job["content"],
@@ -856,6 +985,7 @@ async def _improve_preview_flow(
             skill_targets=skill_targets,
         )
 
+        stage_ref[0] = "apply_diffs"
         improved_data, applied_changes, rejected_changes = apply_diffs(
             original=original_resume_data,
             changes=diff_result.changes,
@@ -883,6 +1013,7 @@ async def _improve_preview_flow(
         )
     else:
         # Fallback to full-output mode when no structured data available
+        stage_ref[0] = "improve_resume_full"
         improved_data = await improve_resume(
             original_resume=resume["content"],
             job_description=job["content"],
@@ -893,6 +1024,7 @@ async def _improve_preview_flow(
         )
 
     # Safety nets (defense in depth — should rarely activate with diff-based flow)
+    stage_ref[0] = "post_processing"
     improved_data, preserve_warnings = _preserve_personal_info(
         original_resume_data,
         improved_data,
@@ -962,8 +1094,37 @@ async def _improve_preview_flow(
         if refinement_attempted:
             response_warnings.append(f"Refinement failed: {str(e)}")
 
+    # Defensive: the diff applier blocks personalInfo mutations, but any
+    # post-diff step (refinement, future passes) could regress. Detect drift
+    # *here*, before the preview hash is stored, so the bad payload never
+    # reaches confirm. Restore personalInfo from the original on drift so the
+    # rest of the improvement is still usable.
+    original_resume_data_for_check = _get_original_resume_data(resume)
+    try:
+        _validate_confirm_payload(original_resume_data_for_check, improved_data)
+    except ValueError as drift_error:
+        logger.error(
+            "Preview produced personalInfo drift for resume=%s job=%s: %s. "
+            "Restoring personalInfo from original.",
+            request.resume_id,
+            request.job_id,
+            drift_error,
+        )
+        if isinstance(original_resume_data_for_check, dict):
+            original_personal_info = original_resume_data_for_check.get("personalInfo")
+            if original_personal_info is not None:
+                improved_data["personalInfo"] = copy.deepcopy(original_personal_info)
+        response_warnings.append(
+            "Personal info fields were preserved from the original resume."
+        )
+
+    stage_ref[0] = "validate_schema"
     improved_text = json.dumps(improved_data, indent=2)
-    preview_hash = _hash_improved_data(improved_data)
+    # Hash the Pydantic-normalized form so it matches what confirm will compute.
+    # At confirm, request.improved_data.model_dump() runs the same normalization
+    # (strips unknown fields, adds schema defaults) — the hashes must align.
+    normalized_for_hash = ResumeData.model_validate(improved_data).model_dump()
+    preview_hash = _hash_improved_data(normalized_for_hash)
     preview_hashes = job.get("preview_hashes")
     if not isinstance(preview_hashes, dict):
         preview_hashes = {}
@@ -994,6 +1155,7 @@ async def _improve_preview_flow(
         response_warnings.append(f"Could not calculate changes: {diff_error}")
     improvements = generate_improvements(job_keywords)
 
+    stage_ref[0] = "build_response"
     request_id = str(uuid4())
     return ImproveResumeResponse(
         request_id=request_id,
@@ -1051,10 +1213,19 @@ async def improve_resume_confirm_endpoint(
         try:
             _validate_confirm_payload(_get_original_resume_data(resume), improved_data)
         except ValueError as e:
-            logger.warning("Resume confirm rejected: %s", e)
+            reason = str(e)
+            logger.warning(
+                "Resume confirm rejected: personalInfo validation failed for resume=%s job=%s: %s",
+                request.resume_id,
+                request.job_id,
+                reason,
+            )
             raise HTTPException(
                 status_code=400,
-                detail="Invalid improved resume data. Please retry preview.",
+                detail=(
+                    f"Improved resume modified read-only personal info ({reason}). "
+                    "Please retry preview."
+                ),
             )
         preview_hashes = job.get("preview_hashes")
         allowed_hashes: set[str] = set()
@@ -1071,7 +1242,8 @@ async def improve_resume_confirm_endpoint(
 
         if not allowed_hashes:
             logger.warning(
-                "Rejecting confirm; preview hash missing for job %s.",
+                "Resume confirm rejected: preview hash missing for resume=%s job=%s.",
+                request.resume_id,
                 request.job_id,
             )
             raise HTTPException(
@@ -1081,10 +1253,20 @@ async def improve_resume_confirm_endpoint(
 
         request_hash = _hash_improved_data(improved_data)
         if request_hash not in allowed_hashes:
-            logger.warning("Resume confirm rejected due to preview hash mismatch.")
+            logger.warning(
+                "Resume confirm rejected: preview hash mismatch for resume=%s job=%s "
+                "(got=%s, allowed=%d hash(es)).",
+                request.resume_id,
+                request.job_id,
+                request_hash[:12],
+                len(allowed_hashes),
+            )
             raise HTTPException(
                 status_code=400,
-                detail="Invalid improved resume data. Please retry preview.",
+                detail=(
+                    "Improved resume payload does not match the previewed version. "
+                    "Please retry preview."
+                ),
             )
 
         stage = "calculate_diff"
@@ -1465,6 +1647,193 @@ async def update_resume_endpoint(
     )
 
 
+@router.get("/tmp-photo/{photo_uuid}")
+async def serve_temp_photo(photo_uuid: str) -> Response:
+    """Serve a temporarily stored profile photo by UUID.
+
+    The entry is NOT deleted here; the PDF endpoint's finally block removes it
+    so Playwright can re-fetch the same image if needed during rendering.
+    """
+    data_url = temp_photos.get(photo_uuid)
+    if not data_url:
+        raise HTTPException(status_code=404, detail="Photo not found or already served")
+    # Strip the data URL prefix (data:image/jpeg;base64,...)
+    if "," in data_url:
+        data_url = data_url.split(",", 1)[1]
+    try:
+        image_bytes = base64.b64decode(data_url)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid photo data")
+    return Response(content=image_bytes, media_type="image/jpeg")
+
+
+def _store_temp_photo(photo_url: str) -> str:
+    """Store a base64 photo URL in temp_photos and return the serving UUID."""
+    photo_uuid = str(uuid4())
+    temp_photos[photo_uuid] = photo_url
+    return photo_uuid
+
+
+def _photo_uuid_to_url(photo_uuid: str) -> str:
+    return f"http://127.0.0.1:{settings.port}/api/v1/resumes/tmp-photo/{photo_uuid}"
+
+
+@router.get("/preview-data/{data_id}")
+async def serve_preview_data(data_id: str) -> Response:
+    """Serve transiently-stored resume data by UUID for headless rendering.
+
+    The entry is NOT deleted here; the preview/PDF endpoint's finally block
+    removes it so the headless browser can re-fetch it if needed during a render.
+    """
+    data = temp_resume_data.get(data_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Preview data not found or expired")
+    return Response(content=json.dumps(data), media_type="application/json")
+
+
+def _store_temp_resume_data(resume_data: dict[str, Any]) -> str:
+    """Store live resume JSON in temp_resume_data and return the serving UUID."""
+    data_id = str(uuid4())
+    temp_resume_data[data_id] = resume_data
+    return data_id
+
+
+def _resume_data_id_to_url(data_id: str) -> str:
+    return f"http://127.0.0.1:{settings.port}/api/v1/resumes/preview-data/{data_id}"
+
+
+def _build_settings_params(body: PdfDownloadRequest) -> str:
+    """Build the template-settings query string shared by the PDF and preview routes."""
+    params = (
+        f"template={body.template}"
+        f"&pageSize={body.page_size}"
+        f"&marginTop={body.margin_top}"
+        f"&marginBottom={body.margin_bottom}"
+        f"&marginLeft={body.margin_left}"
+        f"&marginRight={body.margin_right}"
+        f"&sectionSpacing={body.section_spacing}"
+        f"&itemSpacing={body.item_spacing}"
+        f"&lineHeight={body.line_height}"
+        f"&fontSize={body.font_size}"
+        f"&headerScale={body.header_scale}"
+        f"&headerFont={body.header_font}"
+        f"&bodyFont={body.body_font}"
+        f"&compactMode={str(body.compact_mode).lower()}"
+        f"&showContactIcons={str(body.show_contact_icons).lower()}"
+        f"&showPhoto={str(body.show_photo).lower()}"
+        f"&accentColor={body.accent_color}"
+        f"&compactProjectLinks={str(body.compact_project_links).lower()}"
+        f"&sidebarSectionSpacing={body.sidebar_section_spacing}"
+        f"&sidebarItemSpacing={body.sidebar_item_spacing}"
+        f"&sidebarLineHeight={body.sidebar_line_height}"
+        f"&sidebarFontSize={body.sidebar_font_size}"
+        f"&sidebarHeaderScale={body.sidebar_header_scale}"
+    )
+    if body.lang:
+        params = f"{params}&lang={body.lang}"
+    return params
+
+
+def _build_resume_print_url(
+    resume_id: str,
+    body: PdfDownloadRequest,
+    photo_uuid: str | None,
+    data_id: str | None,
+) -> str:
+    """Build the print-route URL the headless browser renders.
+
+    When `data_id` is set, render the transient (live, possibly unsaved) data via
+    the shared `/print/resumes/preview` route; otherwise render the DB-backed
+    `/print/resumes/{id}` route.
+    """
+    params = _build_settings_params(body)
+    if photo_uuid:
+        params = f"{params}&photoUrl={_photo_uuid_to_url(photo_uuid)}"
+    if data_id:
+        return f"{settings.frontend_base_url}/print/resumes/preview?dataId={data_id}&{params}"
+    return f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
+
+
+@router.post("/{resume_id}/pdf")
+async def download_resume_pdf_post(
+    resume_id: str,
+    body: PdfDownloadRequest,
+) -> Response:
+    """Generate a PDF for a resume using headless Chromium (POST variant).
+
+    Accepts template settings in the request body to avoid URL length limits
+    when a profile photo (base64) is included. When `resume_data` is provided the
+    PDF is rendered from those live edits (matching the preview); otherwise it
+    falls back to the saved DB copy.
+    """
+    if body.resume_data is None:
+        resume = db.get_resume(resume_id)
+        if not resume:
+            raise HTTPException(status_code=404, detail="Resume not found")
+
+    photo_uuid: str | None = None
+    if body.photo_url:
+        photo_uuid = _store_temp_photo(body.photo_url)
+    data_id: str | None = None
+    if body.resume_data is not None:
+        data_id = _store_temp_resume_data(body.resume_data)
+
+    try:
+        url = _build_resume_print_url(resume_id, body, photo_uuid, data_id)
+        # Margins are baked into each page's HTML via PageContainer's inset
+        # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+        pdf_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
+        try:
+            pdf_bytes = await render_resume_pdf(
+                url, body.page_size, margins=pdf_margins, wait_for_pagination=True
+            )
+        except PDFRenderError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+    finally:
+        if photo_uuid:
+            temp_photos.pop(photo_uuid, None)
+        if data_id:
+            temp_resume_data.pop(data_id, None)
+
+    headers = {"Content-Disposition": f'attachment; filename="resume_{resume_id}.pdf"'}
+    return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
+@router.post("/{resume_id}/preview-images")
+async def preview_resume_images(resume_id: str, body: PdfDownloadRequest) -> dict[str, Any]:
+    """Render the live resume content to one PNG per page via headless Chromium.
+
+    Powers the server-rendered preview: the preview displays the exact Chromium
+    layout that produces the downloaded PDF, so the two match page-for-page in
+    any browser. Renders from the live `resume_data` (not the DB) so unsaved
+    edits appear immediately.
+    """
+    if body.resume_data is None:
+        raise HTTPException(status_code=400, detail="resume_data is required for preview")
+
+    photo_uuid: str | None = None
+    if body.photo_url:
+        photo_uuid = _store_temp_photo(body.photo_url)
+    data_id = _store_temp_resume_data(body.resume_data)
+
+    try:
+        url = _build_resume_print_url(resume_id, body, photo_uuid, data_id)
+        try:
+            images = await render_resume_page_images(url)
+        except PDFRenderError as e:
+            logger.error(f"Preview render failed for {resume_id}: {e}")
+            raise HTTPException(
+                status_code=503, detail="Preview rendering failed. Please try again."
+            )
+    finally:
+        if photo_uuid:
+            temp_photos.pop(photo_uuid, None)
+        temp_resume_data.pop(data_id, None)
+
+    pages = [base64.b64encode(img).decode("ascii") for img in images]
+    return {"pages": pages, "count": len(pages)}
+
+
 @router.get("/{resume_id}/pdf")
 async def download_resume_pdf(
     resume_id: str,
@@ -1477,17 +1846,25 @@ async def download_resume_pdf(
     sectionSpacing: int = Query(3, ge=1, le=5),
     itemSpacing: int = Query(2, ge=1, le=5),
     lineHeight: int = Query(3, ge=1, le=5),
-    fontSize: int = Query(3, ge=1, le=5),
+    fontSize: int = Query(5, ge=1, le=9),
     headerScale: int = Query(3, ge=1, le=5),
     headerFont: str = Query("serif", pattern="^(serif|sans-serif|mono)$"),
     bodyFont: str = Query("sans-serif", pattern="^(serif|sans-serif|mono)$"),
     compactMode: bool = Query(False),
     showContactIcons: bool = Query(False),
+    showPhoto: bool = Query(True),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
+    compactProjectLinks: bool = Query(False),
+    sidebarSectionSpacing: int = Query(3, ge=1, le=5),
+    sidebarItemSpacing: int = Query(2, ge=1, le=5),
+    sidebarLineHeight: int = Query(3, ge=1, le=5),
+    sidebarFontSize: int = Query(5, ge=1, le=9),
+    sidebarHeaderScale: int = Query(3, ge=1, le=5),
     lang: str | None = Query(None, pattern="^[a-z]{2}(-[A-Z]{2})?$"),
 ) -> Response:
-    """Generate a PDF for a resume using headless Chromium.
+    """Generate a PDF for a resume using headless Chromium (no-photo fallback).
 
+    Used as a direct-link fallback when the primary POST download fails.
     Accepts template settings for customization:
     - template: swiss-single, swiss-two-column, modern, modern-two-column, latex, clean, or vivid
     - pageSize: A4 or LETTER
@@ -1501,6 +1878,7 @@ async def download_resume_pdf(
     - bodyFont: serif, sans-serif, or mono
     - compactMode: enable tighter spacing
     - showContactIcons: show icons in contact info
+    - compactProjectLinks: show project links as short labels (Compact Sidebar)
     - lang: locale used for print page translations
     """
     resume = await db.get_resume(resume_id)
@@ -1524,19 +1902,22 @@ async def download_resume_pdf(
         f"&bodyFont={bodyFont}"
         f"&compactMode={str(compactMode).lower()}"
         f"&showContactIcons={str(showContactIcons).lower()}"
+        f"&showPhoto={str(showPhoto).lower()}"
         f"&accentColor={accentColor}"
+        f"&compactProjectLinks={str(compactProjectLinks).lower()}"
+        f"&sidebarSectionSpacing={sidebarSectionSpacing}"
+        f"&sidebarItemSpacing={sidebarItemSpacing}"
+        f"&sidebarLineHeight={sidebarLineHeight}"
+        f"&sidebarFontSize={sidebarFontSize}"
+        f"&sidebarHeaderScale={sidebarHeaderScale}"
     )
     if lang:
         params = f"{params}&lang={lang}"
     url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
 
-    # Use the exact margins provided; compact mode only affects spacing.
-    pdf_margins = {
-        "top": marginTop,
-        "right": marginRight,
-        "bottom": marginBottom,
-        "left": marginLeft,
-    }
+    # Margins are baked into each page's HTML via PageContainer's inset
+    # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+    pdf_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
 
     # Render PDF with margins applied to every page
     try:
@@ -1546,6 +1927,39 @@ async def download_resume_pdf(
 
     headers = {"Content-Disposition": f'attachment; filename="resume_{resume_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
+@router.post("/{resume_id}/clone")
+async def clone_resume(resume_id: str) -> dict:
+    """Clone a resume by ID.
+
+    Creates a new non-master resume that is an exact copy of the source, with
+    a '(copy)' suffix appended to the title.  The clone is intentionally marked
+    as a regular (non-master) resume and preserves the original's parent_id so
+    tailored resumes remain linked to the correct master.
+    """
+    source = db.get_resume(resume_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    original_title = source.get("title") or ""
+    copy_title = f"{original_title} (copy)".strip() if original_title else "(copy)"
+
+    new_resume = db.create_resume(
+        content=source.get("content", ""),
+        content_type=source.get("content_type", "md"),
+        filename=source.get("filename"),
+        is_master=False,
+        parent_id=source.get("parent_id"),
+        processed_data=copy.deepcopy(source.get("processed_data")),
+        processing_status=source.get("processing_status", "ready"),
+        cover_letter=source.get("cover_letter"),
+        outreach_message=source.get("outreach_message"),
+        title=copy_title,
+        original_markdown=source.get("original_markdown"),
+    )
+
+    return {"resume_id": new_resume["resume_id"], "message": "Resume cloned successfully"}
 
 
 @router.delete("/{resume_id}")
@@ -1645,6 +2059,48 @@ async def update_title(resume_id: str, request: UpdateTitleRequest) -> dict:
     title = request.title.strip()[:80]
     await db.update_resume(resume_id, {"title": title})
     return {"message": "Title updated successfully"}
+
+
+@router.patch("/{resume_id}/application-status", response_model=ResumeSummary)
+async def update_application_status(
+    resume_id: str, request: UpdateApplicationStatusRequest
+) -> ResumeSummary:
+    """Update the application status for a resume.
+
+    When transitioning to 'applied', stamps applied_at with the current UTC time.
+    When transitioning away from 'applied', clears applied_at.
+    """
+    resume = db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    new_status = request.status
+    current_applied_at = resume.get("applied_at")
+    updates: dict[str, Any] = {"application_status": new_status}
+
+    if new_status == "applied" and not current_applied_at:
+        updates["applied_at"] = datetime.now(timezone.utc).isoformat()
+    elif new_status != "applied":
+        updates["applied_at"] = None
+
+    db.update_resume(resume_id, updates)
+
+    updated = db.get_resume(resume_id) or resume
+    personal_info = (updated.get("processed_data") or {}).get("personalInfo") or {}
+    return ResumeSummary(
+        resume_id=updated["resume_id"],
+        filename=updated.get("filename"),
+        is_master=updated.get("is_master", False),
+        parent_id=updated.get("parent_id"),
+        processing_status=updated.get("processing_status", "pending"),
+        created_at=updated.get("created_at", ""),
+        updated_at=updated.get("updated_at", ""),
+        title=updated.get("title"),
+        targetJobTitle=personal_info.get("targetJobTitle"),
+        targetCompany=personal_info.get("targetCompany"),
+        application_status=updated.get("application_status", "not_applied"),
+        applied_at=updated.get("applied_at"),
+    )
 
 
 @router.post(
@@ -1827,9 +2283,31 @@ async def get_job_description_for_resume(resume_id: str) -> dict:
             detail="The associated job description was not found.",
         )
 
+    # JDM-001: Expose the cached LLM-extracted keywords so the frontend
+    # JD-match view can score against the same buckets the refinement loop
+    # optimizes against. Only the keyword buckets the matcher uses are
+    # returned. If the cache is missing (older data), the frontend falls back
+    # to local extraction — we never trigger a fresh LLM call from this read.
+    raw_keywords = job.get("job_keywords")
+    job_keywords: dict[str, list[str]] | None = None
+    if isinstance(raw_keywords, dict):
+        job_keywords = {
+            "required_skills": [
+                s for s in raw_keywords.get("required_skills", []) if isinstance(s, str)
+            ],
+            "preferred_skills": [
+                s for s in raw_keywords.get("preferred_skills", []) if isinstance(s, str)
+            ],
+            "keywords": [
+                s for s in raw_keywords.get("keywords", []) if isinstance(s, str)
+            ],
+        }
+
     return {
         "job_id": job["job_id"],
         "content": job["content"],
+        "job_keywords": job_keywords,
+        "job_keywords_hash": job.get("job_keywords_hash"),
     }
 
 

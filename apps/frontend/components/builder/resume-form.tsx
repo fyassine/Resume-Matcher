@@ -25,9 +25,11 @@ import {
 import { PersonalInfoForm } from './forms/personal-info-form';
 import { SummaryForm } from './forms/summary-form';
 import { ExperienceForm } from './forms/experience-form';
+import { ResearchForm } from './forms/research-form';
 import { EducationForm } from './forms/education-form';
 import { ProjectsForm } from './forms/projects-form';
 import { AdditionalForm } from './forms/additional-form';
+import { HobbiesForm } from './forms/hobbies-form';
 import { SectionHeader } from './section-header';
 import { GenericTextForm } from './forms/generic-text-form';
 import { GenericItemForm } from './forms/generic-item-form';
@@ -38,17 +40,30 @@ import {
   getSectionMeta,
   getAllSections,
   createCustomSection,
+  resolveSectionColumn,
+  isTwoColumnTemplate,
+  type SectionColumn,
   DEFAULT_SECTION_META,
 } from '@/lib/utils/section-helpers';
+import type { TemplateType } from '@/lib/types/template-settings';
 import { useTranslations } from '@/lib/i18n';
 
 interface ResumeFormProps {
   resumeData: ResumeData;
   onUpdate: (data: ResumeData) => void;
+  isTailoredResume?: boolean;
+  /** Active template — drives whether the per-section column toggle is shown. */
+  template?: TemplateType;
 }
 
-export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) => {
+export const ResumeForm: React.FC<ResumeFormProps> = ({
+  resumeData,
+  onUpdate,
+  isTailoredResume = false,
+  template,
+}) => {
   const { t } = useTranslations();
+  const showColumnControl = isTwoColumnTemplate(template);
 
   // Get section metadata, falling back to defaults
   const allSections = getSectionMeta(resumeData);
@@ -126,6 +141,13 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
     const updatedSections = allSections.map((s) =>
       s.id === sectionId ? { ...s, isVisible: !s.isVisible } : s
     );
+    handleSectionMetaUpdate(updatedSections);
+  };
+
+  // Handler for moving a section between the main column and the sidebar
+  // (two-column templates only).
+  const handleSetColumn = (sectionId: string, column: SectionColumn) => {
+    const updatedSections = allSections.map((s) => (s.id === sectionId ? { ...s, column } : s));
     handleSectionMetaUpdate(updatedSections);
   };
 
@@ -218,6 +240,7 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
             <PersonalInfoForm
               data={resumeData.personalInfo || ({} as PersonalInfo)}
               onChange={(data) => onUpdate({ ...resumeData, personalInfo: data })}
+              isTailoredResume={isTailoredResume}
             />
           );
 
@@ -234,6 +257,14 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
             <ExperienceForm
               data={resumeData.workExperience || []}
               onChange={(data) => onUpdate({ ...resumeData, workExperience: data })}
+            />
+          );
+
+        case 'research':
+          return (
+            <ResearchForm
+              data={resumeData.research || []}
+              onChange={(data) => onUpdate({ ...resumeData, research: data })}
             />
           );
 
@@ -268,6 +299,14 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
             />
           );
 
+        case 'hobbies':
+          return (
+            <HobbiesForm
+              data={resumeData.hobbies || []}
+              onChange={(data) => onUpdate({ ...resumeData, hobbies: data })}
+            />
+          );
+
         default:
           return null;
       }
@@ -291,6 +330,9 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
         isFirst={isFirst}
         isLast={isLast}
         canDelete={true}
+        showColumnControl={showColumnControl}
+        column={resolveSectionColumn(section, template)}
+        onSetColumn={(column) => handleSetColumn(section.id, column)}
       >
         {renderContent()}
       </SectionHeader>
@@ -369,6 +411,9 @@ export const ResumeForm: React.FC<ResumeFormProps> = ({ resumeData, onUpdate }) 
         isFirst={isFirst}
         isLast={isLast}
         canDelete={true}
+        showColumnControl={showColumnControl}
+        column={resolveSectionColumn(section, template)}
+        onSetColumn={(column) => handleSetColumn(section.id, column)}
       >
         {renderContent()}
       </SectionHeader>

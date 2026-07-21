@@ -6,8 +6,89 @@
  */
 
 import type { ResumeData, SectionMeta, SectionType } from '@/components/dashboard/resume-component';
+import type { TemplateType } from '@/lib/types/template-settings';
 
 export type TranslationFunction = (key: string, params?: Record<string, string | number>) => string;
+
+export type SectionColumn = 'main' | 'sidebar';
+
+/**
+ * Default column assignment per two-column/sidebar template.
+ *
+ * Mirrors the layout each template historically hardcoded, so resumes saved
+ * before per-section column assignment existed keep their original look.
+ * Any section key not listed (and any custom section) defaults to 'main'.
+ * Single-column templates are absent here and ignore column assignment entirely.
+ */
+export const TEMPLATE_DEFAULT_COLUMNS: Partial<
+  Record<TemplateType, Record<string, SectionColumn>>
+> = {
+  'swiss-two-column': {
+    summary: 'main',
+    workExperience: 'main',
+    research: 'main',
+    personalProjects: 'main',
+    hobbies: 'main',
+    education: 'sidebar',
+    additional: 'sidebar',
+  },
+  'modern-two-column': {
+    summary: 'main',
+    workExperience: 'main',
+    research: 'main',
+    personalProjects: 'main',
+    hobbies: 'main',
+    education: 'sidebar',
+    additional: 'sidebar',
+  },
+  'compact-sidebar': {
+    summary: 'main',
+    workExperience: 'main',
+    research: 'main',
+    education: 'main',
+    personalProjects: 'sidebar',
+    additional: 'sidebar',
+    hobbies: 'sidebar',
+  },
+  'modern-sidebar': {
+    summary: 'main',
+    workExperience: 'main',
+    research: 'main',
+    education: 'main',
+    personalProjects: 'main',
+    additional: 'sidebar',
+    hobbies: 'sidebar',
+  },
+  'modern-sidebar-ats': {
+    summary: 'main',
+    workExperience: 'main',
+    research: 'main',
+    education: 'main',
+    personalProjects: 'main',
+    additional: 'sidebar',
+    hobbies: 'sidebar',
+  },
+};
+
+/**
+ * Whether a template uses a two-column / sidebar layout (and therefore
+ * honours per-section column assignment).
+ */
+export function isTwoColumnTemplate(template?: TemplateType): boolean {
+  return !!template && template in TEMPLATE_DEFAULT_COLUMNS;
+}
+
+/**
+ * Resolve which column a section renders in for a given template.
+ * Falls back to the template default, then to 'main'.
+ */
+export function resolveSectionColumn(section: SectionMeta, template?: TemplateType): SectionColumn {
+  if (section.column) return section.column;
+  if (template && TEMPLATE_DEFAULT_COLUMNS[template]?.[section.key]) {
+    return TEMPLATE_DEFAULT_COLUMNS[template]![section.key];
+  }
+  return 'main';
+}
 
 /**
  * Default section metadata for backward compatibility.
@@ -42,13 +123,22 @@ export const DEFAULT_SECTION_META: SectionMeta[] = [
     order: 2,
   },
   {
+    id: 'research',
+    key: 'research',
+    displayName: 'Research',
+    sectionType: 'itemList',
+    isDefault: true,
+    isVisible: true,
+    order: 3,
+  },
+  {
     id: 'education',
     key: 'education',
     displayName: 'Education',
     sectionType: 'itemList',
     isDefault: true,
     isVisible: true,
-    order: 3,
+    order: 4,
   },
   {
     id: 'personalProjects',
@@ -57,7 +147,7 @@ export const DEFAULT_SECTION_META: SectionMeta[] = [
     sectionType: 'itemList',
     isDefault: true,
     isVisible: true,
-    order: 4,
+    order: 5,
   },
   {
     id: 'additional',
@@ -66,7 +156,16 @@ export const DEFAULT_SECTION_META: SectionMeta[] = [
     sectionType: 'stringList',
     isDefault: true,
     isVisible: true,
-    order: 5,
+    order: 6,
+  },
+  {
+    id: 'hobbies',
+    key: 'hobbies',
+    displayName: 'Hobbies',
+    sectionType: 'itemList',
+    isDefault: true,
+    isVisible: true,
+    order: 7,
   },
 ];
 
@@ -78,9 +177,11 @@ const DEFAULT_SECTION_I18N_KEY_BY_ID: Readonly<Record<string, string>> = Object.
   personalInfo: 'resume.sections.personalInfo',
   summary: 'resume.sections.summary',
   workExperience: 'resume.sections.experience',
+  research: 'resume.sections.research',
   education: 'resume.sections.education',
   personalProjects: 'resume.sections.projects',
   additional: 'resume.sections.skills',
+  hobbies: 'resume.sections.hobbies',
 });
 
 /**
@@ -126,9 +227,21 @@ export function withLocalizedDefaultSections(
 
 /**
  * Get section metadata from resume data, falling back to defaults.
+ * Merges any default sections that are missing from saved metadata (e.g. newly added sections).
  */
 export function getSectionMeta(resumeData: ResumeData): SectionMeta[] {
-  return resumeData.sectionMeta?.length ? resumeData.sectionMeta : DEFAULT_SECTION_META;
+  if (!resumeData.sectionMeta?.length) return DEFAULT_SECTION_META;
+
+  const saved = resumeData.sectionMeta;
+  const savedIds = new Set(saved.map((s) => s.id));
+  const maxOrder = Math.max(...saved.map((s) => s.order), 0);
+
+  const missing = DEFAULT_SECTION_META.filter((s) => !savedIds.has(s.id)).map((s, i) => ({
+    ...s,
+    order: maxOrder + 1 + i,
+  }));
+
+  return missing.length ? [...saved, ...missing] : saved;
 }
 
 /**
@@ -138,6 +251,18 @@ export function getSortedSections(resumeData: ResumeData): SectionMeta[] {
   return [...getSectionMeta(resumeData)]
     .filter((s) => s.isVisible)
     .sort((a, b) => a.order - b.order);
+}
+
+/**
+ * Get sorted visible sections assigned to a given column for a two-column
+ * template. Order is preserved from getSortedSections (global section order).
+ */
+export function getColumnSections(
+  resumeData: ResumeData,
+  template: TemplateType | undefined,
+  column: SectionColumn
+): SectionMeta[] {
+  return getSortedSections(resumeData).filter((s) => resolveSectionColumn(s, template) === column);
 }
 
 /**

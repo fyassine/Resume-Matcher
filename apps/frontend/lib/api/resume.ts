@@ -4,51 +4,6 @@ import { type TemplateSettings } from '@/lib/types/template-settings';
 import { type Locale } from '@/i18n/config';
 import { API_BASE, DEFAULT_TIMEOUT_MS, apiPost, apiPatch, apiDelete, apiFetch } from './client';
 
-// Matches backend schemas/models.py ResumeData
-interface ProcessedResume {
-  personalInfo?: {
-    name?: string;
-    title?: string;
-    email?: string;
-    phone?: string;
-    location?: string;
-    website?: string | null;
-    linkedin?: string | null;
-    github?: string | null;
-  };
-  summary?: string;
-  workExperience?: Array<{
-    id: number;
-    title?: string;
-    company?: string;
-    location?: string | null;
-    years?: string;
-    description?: string[];
-  }>;
-  education?: Array<{
-    id: number;
-    institution?: string;
-    degree?: string;
-    years?: string;
-    description?: string | null;
-  }>;
-  personalProjects?: Array<{
-    id: number;
-    name?: string;
-    role?: string;
-    years?: string;
-    github?: string | null;
-    website?: string | null;
-    description?: string[];
-  }>;
-  additional?: {
-    technicalSkills?: string[];
-    languages?: string[];
-    certificationsTraining?: string[];
-    awards?: string[];
-  };
-}
-
 interface ResumeResponse {
   request_id: string;
   data: {
@@ -60,11 +15,12 @@ interface ResumeResponse {
       created_at: string;
       processing_status: 'pending' | 'processing' | 'ready' | 'failed';
     };
-    processed_resume: ProcessedResume | null;
+    processed_resume: ResumeData | null;
     cover_letter?: string | null;
     outreach_message?: string | null;
-    parent_id?: string | null; // For determining if resume is tailored
+    parent_id?: string | null;
     title?: string | null;
+    is_master?: boolean;
   };
 }
 
@@ -95,6 +51,8 @@ function normalizeResumeId(resumeId: string): string {
   return normalized;
 }
 
+export type ApplicationStatus = 'not_applied' | 'in_progress' | 'applied' | 'rejected' | 'accepted';
+
 export interface ResumeListItem {
   resume_id: string;
   filename: string | null;
@@ -104,8 +62,30 @@ export interface ResumeListItem {
   created_at: string;
   updated_at: string;
   title?: string | null;
+  targetJobTitle?: string | null;
+  targetCompany?: string | null;
+  application_status?: ApplicationStatus;
+  applied_at?: string | null;
   // Optional lightweight snippet of associated job description (populated client-side)
   jobSnippet?: string;
+}
+
+// Errors thrown by postImprove embed the raw response body, which is usually
+// FastAPI's `{"detail": "..."}`. This pulls the human-readable detail back out
+// so UI layers can show the actual reason (e.g. which validation failed).
+export function extractApiDetail(err: unknown): string | null {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const braceIndex = message.indexOf('{');
+  if (braceIndex === -1) return null;
+  try {
+    const parsed = JSON.parse(message.slice(braceIndex));
+    if (parsed && typeof parsed === 'object' && typeof parsed.detail === 'string') {
+      return parsed.detail;
+    }
+  } catch {
+    // Not JSON — fall through.
+  }
+  return null;
 }
 
 async function postImprove(
@@ -204,17 +184,14 @@ export async function fetchResumeList(includeMaster = false): Promise<ResumeList
   return payload.data;
 }
 
-export async function updateResume(
-  resumeId: string,
-  resumeData: ProcessedResume
-): Promise<ResumeResponse['data']> {
+export async function updateResume(resumeId: string, resumeData: ResumeData): Promise<ResumeData> {
   const res = await apiPatch(`/resumes/${encodeURIComponent(resumeId)}`, resumeData);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to update resume (status ${res.status}): ${text}`);
   }
   const payload = (await res.json()) as ResumeResponse;
-  return payload.data;
+  return (payload.data.processed_resume ?? resumeData) as ResumeData;
 }
 
 export function getResumePdfUrl(
@@ -241,7 +218,15 @@ export function getResumePdfUrl(
     params.set('bodyFont', settings.fontSize.bodyFont);
     params.set('compactMode', String(settings.compactMode));
     params.set('showContactIcons', String(settings.showContactIcons));
+    params.set('showPhoto', String(settings.showPhoto));
     params.set('accentColor', settings.accentColor);
+    params.set('compactProjectLinks', String(settings.compactProjectLinks));
+    // Sidebar (right column) overrides — Compact Sidebar template.
+    params.set('sidebarSectionSpacing', String(settings.sidebar.spacing.section));
+    params.set('sidebarItemSpacing', String(settings.sidebar.spacing.item));
+    params.set('sidebarLineHeight', String(settings.sidebar.spacing.lineHeight));
+    params.set('sidebarFontSize', String(settings.sidebar.fontSize.base));
+    params.set('sidebarHeaderScale', String(settings.sidebar.fontSize.headerScale));
   } else {
     params.set('template', 'swiss-single');
     params.set('pageSize', 'A4');
@@ -253,18 +238,94 @@ export function getResumePdfUrl(
   return `${API_BASE}/resumes/${encodeURIComponent(normalizedId)}/pdf?${params.toString()}`;
 }
 
+/**
+ * Build the POST body shared by the PDF download and the server-rendered preview.
+ * Including `resumeData` makes the render use the user's live (possibly unsaved)
+ * content so the preview and download match exactly.
+ */
+function buildRenderRequestBody(
+  settings?: TemplateSettings,
+  locale?: Locale,
+  photoUrl?: string,
+  resumeData?: ResumeData
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    template: settings?.template ?? 'swiss-single',
+    page_size: settings?.pageSize ?? 'A4',
+    margin_top: settings?.margins.top ?? 10,
+    margin_bottom: settings?.margins.bottom ?? 10,
+    margin_left: settings?.margins.left ?? 10,
+    margin_right: settings?.margins.right ?? 10,
+    section_spacing: settings?.spacing.section ?? 3,
+    item_spacing: settings?.spacing.item ?? 2,
+    line_height: settings?.spacing.lineHeight ?? 3,
+    font_size: settings?.fontSize.base ?? 5,
+    header_scale: settings?.fontSize.headerScale ?? 3,
+    header_font: settings?.fontSize.headerFont ?? 'serif',
+    body_font: settings?.fontSize.bodyFont ?? 'sans-serif',
+    compact_mode: settings?.compactMode ?? false,
+    show_contact_icons: settings?.showContactIcons ?? false,
+    show_photo: settings?.showPhoto ?? true,
+    accent_color: settings?.accentColor ?? 'blue',
+    compact_project_links: settings?.compactProjectLinks ?? false,
+    // Sidebar (right column) overrides — Compact Sidebar template.
+    sidebar_section_spacing: settings?.sidebar.spacing.section ?? 3,
+    sidebar_item_spacing: settings?.sidebar.spacing.item ?? 2,
+    sidebar_line_height: settings?.sidebar.spacing.lineHeight ?? 3,
+    sidebar_font_size: settings?.sidebar.fontSize.base ?? 5,
+    sidebar_header_scale: settings?.sidebar.fontSize.headerScale ?? 3,
+  };
+  if (locale) body.lang = locale;
+  if (photoUrl) body.photo_url = photoUrl;
+  if (resumeData) body.resume_data = resumeData;
+  return body;
+}
+
 export async function downloadResumePdf(
   resumeId: string,
   settings?: TemplateSettings,
-  locale?: Locale
+  locale?: Locale,
+  photoUrl?: string,
+  resumeData?: ResumeData
 ): Promise<Blob> {
-  const url = getResumePdfUrl(resumeId, settings, locale);
-  const res = await apiFetch(url);
+  const normalizedId = normalizeResumeId(resumeId);
+  const body = buildRenderRequestBody(settings, locale, photoUrl, resumeData);
+
+  const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/pdf`, body);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to download resume (status ${res.status}): ${text}`);
   }
   return await res.blob();
+}
+
+export interface ResumePreviewImages {
+  /** Base64-encoded PNG, one per page, in order. */
+  pages: string[];
+  count: number;
+}
+
+/**
+ * Render the resume to one PNG per page via the backend (headless Chromium) so
+ * the in-app preview matches the downloaded PDF exactly, independent of the
+ * user's browser engine. Sends the live `resumeData` so unsaved edits appear.
+ */
+export async function fetchResumePreviewImages(
+  resumeId: string,
+  resumeData: ResumeData,
+  settings?: TemplateSettings,
+  locale?: Locale,
+  photoUrl?: string
+): Promise<ResumePreviewImages> {
+  const normalizedId = normalizeResumeId(resumeId);
+  const body = buildRenderRequestBody(settings, locale, photoUrl, resumeData);
+
+  const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/preview-images`, body);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to render preview (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as ResumePreviewImages;
 }
 
 /** Deletes a resume by ID */
@@ -303,6 +364,54 @@ export async function renameResume(resumeId: string, title: string): Promise<voi
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to rename resume (status ${res.status}): ${text}`);
   }
+}
+
+/** Clones a resume, returning the new resume's ID. */
+export async function cloneResume(resumeId: string): Promise<{ resume_id: string }> {
+  const res = await apiPost(`/resumes/${encodeURIComponent(resumeId)}/clone`, {});
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to clone resume (status ${res.status}): ${text}`);
+  }
+  return res.json() as Promise<{ resume_id: string }>;
+}
+
+/** Updates the application status (and timestamps applied_at server-side). */
+export async function updateApplicationStatus(
+  resumeId: string,
+  status: ApplicationStatus
+): Promise<ResumeListItem> {
+  const res = await apiPatch(`/resumes/${encodeURIComponent(resumeId)}/application-status`, {
+    status,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to update application status (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as ResumeListItem;
+}
+
+export interface ExportApplicationsRequest {
+  remarks?: Record<string, string>;
+  photoUrl?: string;
+  locale?: Locale;
+  save_only?: boolean;
+}
+
+/** Triggers a server-side export of all tailored resumes as a ZIP (XLSX + PDFs).
+ *  When save_only is true the ZIP is written to disk silently and null is returned.
+ *  When save_only is false (default) the ZIP blob is returned for browser download. */
+export async function exportApplications(body: ExportApplicationsRequest): Promise<Blob | null> {
+  const res = await apiPost('/resumes/export', body, 240_000);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to export applications (status ${res.status}): ${text}`);
+  }
+  if (body.save_only) {
+    await res.json();
+    return null;
+  }
+  return await res.blob();
 }
 
 /** Downloads cover letter as PDF */
@@ -365,10 +474,22 @@ export async function retryProcessing(resumeId: string): Promise<ResumeUploadRes
   return res.json();
 }
 
-/** Fetches the job description used to tailor a resume */
-export async function fetchJobDescription(
-  resumeId: string
-): Promise<{ job_id: string; content: string }> {
+/** Cached LLM-extracted keyword buckets used by the JD-match scoring. */
+export interface JobKeywordsResponse {
+  required_skills: string[];
+  preferred_skills: string[];
+  keywords: string[];
+}
+
+export interface JobDescriptionResponse {
+  job_id: string;
+  content: string;
+  job_keywords: JobKeywordsResponse | null;
+  job_keywords_hash?: string | null;
+}
+
+/** Fetches the job description and cached extracted keywords for a tailored resume. */
+export async function fetchJobDescription(resumeId: string): Promise<JobDescriptionResponse> {
   const res = await apiFetch(`/resumes/${encodeURIComponent(resumeId)}/job-description`);
   if (!res.ok) {
     const text = await res.text().catch(() => '');

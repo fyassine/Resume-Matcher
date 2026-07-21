@@ -12,13 +12,19 @@ export type TemplateType =
   | 'modern-two-column'
   | 'latex'
   | 'clean'
-  | 'vivid';
+  | 'vivid'
+  | 'compact-sidebar'
+  | 'modern-sidebar'
+  | 'modern-sidebar-ats';
 
 export type PageSize = 'A4' | 'LETTER';
 
 export type AccentColor = 'blue' | 'green' | 'orange' | 'red';
 
 export type SpacingLevel = 1 | 2 | 3 | 4 | 5;
+
+// Font size has a finer-grained scale than spacing (1px steps, 10-18px).
+export type FontSizeLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type HeaderFontFamily = 'serif' | 'sans-serif' | 'mono';
 export type BodyFontFamily = 'serif' | 'sans-serif' | 'mono';
@@ -37,10 +43,22 @@ export interface SpacingSettings {
 }
 
 export interface FontSizeSettings {
-  base: SpacingLevel; // Overall text scale
+  base: FontSizeLevel; // Overall text scale
   headerScale: SpacingLevel; // Header size multiplier
   headerFont: HeaderFontFamily; // Header font family
   bodyFont: BodyFontFamily; // Body text font family
+}
+
+/**
+ * Per-column formatting override (Compact Sidebar template only).
+ *
+ * Lets the sidebar (right) column use different spacing and font size from the
+ * main (left) column. Font families remain global. When absent, the sidebar
+ * inherits the global spacing/fontSize like every other template.
+ */
+export interface ColumnFormatting {
+  spacing: SpacingSettings;
+  fontSize: { base: FontSizeLevel; headerScale: SpacingLevel };
 }
 
 export interface TemplateSettings {
@@ -51,7 +69,10 @@ export interface TemplateSettings {
   fontSize: FontSizeSettings;
   compactMode: boolean; // Apply tighter spacing across the board
   showContactIcons: boolean; // Show icons next to contact info
+  showPhoto: boolean; // Show profile photo (sidebar templates); hide for max ATS/US-market compatibility
   accentColor: AccentColor; // Accent color for Modern template
+  compactProjectLinks: boolean; // Show project links as short labels (Compact Sidebar)
+  sidebar: ColumnFormatting; // Sidebar (right column) overrides for Compact Sidebar
 }
 
 /**
@@ -62,10 +83,17 @@ export const DEFAULT_TEMPLATE_SETTINGS: TemplateSettings = {
   pageSize: 'A4',
   margins: { top: 10, bottom: 10, left: 10, right: 10 },
   spacing: { section: 3, item: 2, lineHeight: 3 },
-  fontSize: { base: 3, headerScale: 3, headerFont: 'serif', bodyFont: 'sans-serif' },
+  fontSize: { base: 5, headerScale: 3, headerFont: 'serif', bodyFont: 'sans-serif' },
   compactMode: false,
   showContactIcons: false,
+  showPhoto: true,
   accentColor: 'blue',
+  compactProjectLinks: false,
+  // Sidebar defaults mirror the main column so behavior is unchanged until diverged.
+  sidebar: {
+    spacing: { section: 3, item: 2, lineHeight: 3 },
+    fontSize: { base: 5, headerScale: 3 },
+  },
 };
 
 /**
@@ -103,12 +131,16 @@ export const LINE_HEIGHT_MAP: Record<SpacingLevel, number> = {
   5: 1.55, // loose
 };
 
-export const FONT_SIZE_MAP: Record<SpacingLevel, string> = {
-  1: '11px',
-  2: '12px',
-  3: '14px', // default
-  4: '15px',
-  5: '16px',
+export const FONT_SIZE_MAP: Record<FontSizeLevel, string> = {
+  1: '10px',
+  2: '11px',
+  3: '12px',
+  4: '13px',
+  5: '14px', // default
+  6: '15px',
+  7: '16px',
+  8: '17px',
+  9: '18px',
 };
 
 export const HEADER_SCALE_MAP: Record<SpacingLevel, number> = {
@@ -161,11 +193,42 @@ export const COMPACT_MULTIPLIER = 0.6;
 export const COMPACT_LINE_HEIGHT_MULTIPLIER = 0.92;
 
 /**
+ * Build the column-scoped CSS custom properties (spacing + font size).
+ *
+ * These cascade, so re-declaring them on a sub-tree (e.g. the Compact Sidebar's
+ * sidebar column) overrides the body-level values for that column only — every
+ * `calc(var(--font-size-base) * …)` rule recomputes automatically.
+ */
+export function columnCssVars(
+  spacing: SpacingSettings,
+  fontBase: FontSizeLevel,
+  headerScale: SpacingLevel,
+  compactMode: boolean
+): React.CSSProperties {
+  const compact = compactMode ? COMPACT_MULTIPLIER : 1;
+
+  return {
+    '--section-gap': compactMode
+      ? `calc(${SECTION_SPACING_MAP[spacing.section]} * ${compact})`
+      : SECTION_SPACING_MAP[spacing.section],
+    '--item-gap': compactMode
+      ? `calc(${ITEM_SPACING_MAP[spacing.item]} * ${compact})`
+      : ITEM_SPACING_MAP[spacing.item],
+    // Line-height uses a gentler multiplier to avoid text overlap
+    '--line-height': compactMode
+      ? LINE_HEIGHT_MAP[spacing.lineHeight] * COMPACT_LINE_HEIGHT_MULTIPLIER
+      : LINE_HEIGHT_MAP[spacing.lineHeight],
+    '--font-size-base': FONT_SIZE_MAP[fontBase],
+    '--header-scale': HEADER_SCALE_MAP[headerScale],
+    '--section-header-scale': SECTION_HEADER_SCALE_MAP[headerScale],
+  } as React.CSSProperties;
+}
+
+/**
  * Convert TemplateSettings to CSS custom properties
  */
 export function settingsToCssVars(settings?: TemplateSettings): React.CSSProperties {
   const s = settings || DEFAULT_TEMPLATE_SETTINGS;
-  const compact = s.compactMode ? COMPACT_MULTIPLIER : 1;
 
   // Margins remain literal; compact mode only affects spacing/line-height.
   const marginTop = s.margins.top;
@@ -177,19 +240,7 @@ export function settingsToCssVars(settings?: TemplateSettings): React.CSSPropert
   const accentColors = ACCENT_COLOR_MAP[s.accentColor];
 
   return {
-    '--section-gap': s.compactMode
-      ? `calc(${SECTION_SPACING_MAP[s.spacing.section]} * ${compact})`
-      : SECTION_SPACING_MAP[s.spacing.section],
-    '--item-gap': s.compactMode
-      ? `calc(${ITEM_SPACING_MAP[s.spacing.item]} * ${compact})`
-      : ITEM_SPACING_MAP[s.spacing.item],
-    // Line-height uses a gentler multiplier to avoid text overlap
-    '--line-height': s.compactMode
-      ? LINE_HEIGHT_MAP[s.spacing.lineHeight] * COMPACT_LINE_HEIGHT_MULTIPLIER
-      : LINE_HEIGHT_MAP[s.spacing.lineHeight],
-    '--font-size-base': FONT_SIZE_MAP[s.fontSize.base],
-    '--header-scale': HEADER_SCALE_MAP[s.fontSize.headerScale],
-    '--section-header-scale': SECTION_HEADER_SCALE_MAP[s.fontSize.headerScale],
+    ...columnCssVars(s.spacing, s.fontSize.base, s.fontSize.headerScale, s.compactMode),
     '--header-font': HEADER_FONT_MAP[s.fontSize.headerFont],
     '--body-font': BODY_FONT_MAP[s.fontSize.bodyFont],
     '--margin-top': `${marginTop}mm`,
@@ -246,6 +297,24 @@ export const TEMPLATE_OPTIONS: TemplateInfo[] = [
     id: 'vivid',
     name: 'Vivid',
     description: 'Colorful two-column layout with accent headers and arrow bullets',
+  },
+  {
+    id: 'compact-sidebar',
+    name: 'Compact Sidebar',
+    description:
+      'Experience and education in the main column; skills, languages, projects and hobbies in a compact sidebar',
+  },
+  {
+    id: 'modern-sidebar',
+    name: 'Draft Sidebar',
+    description:
+      'Draft sidebar layout — identity, photo and contacts on the right; experience on the left',
+  },
+  {
+    id: 'modern-sidebar-ats',
+    name: 'Modern Sidebar',
+    description:
+      'Identity, photo and contacts in the right sidebar; experience and education in the main column',
   },
 ];
 

@@ -1,41 +1,83 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { AdditionalInfo } from '@/components/dashboard/resume-component';
+import { Button } from '@/components/ui/button';
+import { Plus, Trash2 } from 'lucide-react';
+import { AdditionalInfo, SkillCategory } from '@/components/dashboard/resume-component';
 import { useTranslations } from '@/lib/i18n';
+
+const RichTextEditor = dynamic(
+  () => import('@/components/ui/rich-text-editor').then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[120px] border border-black bg-transparent" aria-busy="true" />
+    ),
+  }
+);
 
 interface AdditionalFormProps {
   data: AdditionalInfo;
   onChange: (data: AdditionalInfo) => void;
 }
 
+export function arrayToHtml(arr?: string[]): string {
+  return (arr ?? []).map((item) => `<p>${item}</p>`).join('');
+}
+
+export function htmlToArray(html: string): string[] {
+  if (typeof document === 'undefined') return [];
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  return Array.from(div.querySelectorAll('p, li'))
+    .map((el) => el.innerHTML.trim())
+    .filter(Boolean);
+}
+
 export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }) => {
   const { t } = useTranslations();
 
-  // Helper to handle array conversions (text -> string[])
-  const handleArrayChange = (field: keyof AdditionalInfo, value: string) => {
-    // Split by newlines only. Blank/whitespace lines are preserved while editing
-    // so pressing Enter creates a new line (issue #763); consumers filter empty
-    // entries at render time, and the backend drops them on save.
-    const items = value.split('\n');
+  const handleChange = (field: keyof AdditionalInfo, html: string) => {
+    onChange({ ...data, [field]: htmlToArray(html) });
+  };
+
+  // Derive the categories view. If no categories exist yet but flat skills do,
+  // seed a single category so existing resumes migrate without data loss.
+  const categories: SkillCategory[] =
+    data.skillCategories && data.skillCategories.length > 0
+      ? data.skillCategories
+      : data.technicalSkills && data.technicalSkills.length > 0
+        ? [{ name: t('resume.additional.technicalSkills'), skills: data.technicalSkills }]
+        : [];
+
+  // Persist categories and keep `technicalSkills` as a flattened mirror so
+  // other templates and the backend tailoring safety net keep working.
+  const emitCategories = (next: SkillCategory[]) => {
     onChange({
       ...data,
-      [field]: items,
+      skillCategories: next,
+      technicalSkills: next.flatMap((c) => c.skills),
     });
   };
 
-  const formatArray = (arr?: string[]) => {
-    return arr?.join('\n') || '';
+  const handleAddCategory = () => {
+    emitCategories([...categories, { name: '', skills: [] }]);
   };
 
-  // Explicitly allow Enter key to create newlines (prevent form submission interference)
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter') {
-      // Allow default behavior (newline insertion)
-      e.stopPropagation();
-    }
+  const handleRemoveCategory = (index: number) => {
+    emitCategories(categories.filter((_, i) => i !== index));
+  };
+
+  const handleCategoryName = (index: number, name: string) => {
+    emitCategories(categories.map((c, i) => (i === index ? { ...c, name } : c)));
+  };
+
+  const handleCategorySkills = (index: number, html: string) => {
+    const skills = htmlToArray(html);
+    emitCategories(categories.map((c, i) => (i === index ? { ...c, skills } : c)));
   };
 
   return (
@@ -44,23 +86,81 @@ export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }
         {t('builder.additionalForm.instructions')}
       </p>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="space-y-2">
-          <Label
-            htmlFor="technicalSkills"
-            className="font-mono text-xs uppercase tracking-wider text-steel-grey"
-          >
-            {t('resume.additional.technicalSkills')}
-          </Label>
-          <Textarea
-            id="technicalSkills"
-            value={formatArray(data.technicalSkills)}
-            onChange={(e) => handleArrayChange('technicalSkills', e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={t('builder.additionalForm.placeholders.technicalSkills')}
-            className="min-h-[120px] text-black rounded-none border-black bg-white focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-blue-700"
-          />
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
+              {t('builder.additionalForm.skillsHeading')}
+            </Label>
+            <p className="font-mono text-[11px] text-steel-grey mt-1">
+              {t('builder.additionalForm.skillsHint')}
+            </p>
+          </div>
+          {categories.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleAddCategory}
+              className="rounded-none border-black hover:bg-black hover:text-white transition-colors"
+            >
+              <Plus className="w-4 h-4 mr-2" /> {t('builder.additionalForm.addCategory')}
+            </Button>
+          )}
         </div>
+
+        {categories.length === 0 ? (
+          <div className="text-center py-10 bg-paper-tint border border-dashed border-black">
+            <p className="font-mono text-sm text-steel-grey mb-4">
+              {t('builder.additionalForm.noCategories')}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleAddCategory}
+              className="rounded-none border-black"
+            >
+              <Plus className="w-4 h-4 mr-2" /> {t('builder.additionalForm.addFirstCategory')}
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {categories.map((category, index) => (
+              <div key={index} className="p-4 border border-black bg-paper-tint relative">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="absolute top-2 right-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+                  onClick={() => handleRemoveCategory(index)}
+                  aria-label={t('builder.additionalForm.removeCategory')}
+                  title={t('builder.additionalForm.removeCategory')}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+                <div className="space-y-2 mb-3 pr-8">
+                  <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
+                    {t('builder.additionalForm.categoryName')}
+                  </Label>
+                  <Input
+                    value={category.name}
+                    onChange={(e) => handleCategoryName(index, e.target.value)}
+                    placeholder={t('builder.additionalForm.categoryNamePlaceholder')}
+                    className="rounded-none border-black bg-white"
+                  />
+                </div>
+                <RichTextEditor
+                  value={arrayToHtml(category.skills)}
+                  onChange={(html) => handleCategorySkills(index, html)}
+                  placeholder={t('builder.additionalForm.placeholders.technicalSkills')}
+                  minHeight="100px"
+                  preserveHtml
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
         <div className="space-y-2">
           <Label
             htmlFor="languages"
@@ -68,13 +168,12 @@ export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }
           >
             {t('resume.sections.languages')}
           </Label>
-          <Textarea
-            id="languages"
-            value={formatArray(data.languages)}
-            onChange={(e) => handleArrayChange('languages', e.target.value)}
-            onKeyDown={handleKeyDown}
+          <RichTextEditor
+            value={arrayToHtml(data.languages)}
+            onChange={(html) => handleChange('languages', html)}
             placeholder={t('builder.additionalForm.placeholders.languages')}
-            className="min-h-[120px] text-black rounded-none border-black bg-white focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-blue-700"
+            minHeight="120px"
+            preserveHtml
           />
         </div>
         <div className="space-y-2">
@@ -84,13 +183,12 @@ export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }
           >
             {t('resume.sections.certifications')}
           </Label>
-          <Textarea
-            id="certifications"
-            value={formatArray(data.certificationsTraining)}
-            onChange={(e) => handleArrayChange('certificationsTraining', e.target.value)}
-            onKeyDown={handleKeyDown}
+          <RichTextEditor
+            value={arrayToHtml(data.certificationsTraining)}
+            onChange={(html) => handleChange('certificationsTraining', html)}
             placeholder={t('builder.additionalForm.placeholders.certifications')}
-            className="min-h-[120px] text-black rounded-none border-black bg-white focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-blue-700"
+            minHeight="120px"
+            preserveHtml
           />
         </div>
         <div className="space-y-2">
@@ -100,13 +198,12 @@ export const AdditionalForm: React.FC<AdditionalFormProps> = ({ data, onChange }
           >
             {t('resume.sections.awards')}
           </Label>
-          <Textarea
-            id="awards"
-            value={formatArray(data.awards)}
-            onChange={(e) => handleArrayChange('awards', e.target.value)}
-            onKeyDown={handleKeyDown}
+          <RichTextEditor
+            value={arrayToHtml(data.awards)}
+            onChange={(html) => handleChange('awards', html)}
             placeholder={t('builder.additionalForm.placeholders.awards')}
-            className="min-h-[120px] text-black rounded-none border-black bg-white focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-blue-700"
+            minHeight="120px"
+            preserveHtml
           />
         </div>
       </div>

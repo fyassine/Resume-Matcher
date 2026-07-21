@@ -4,8 +4,20 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ChevronUp, ChevronDown, Trash2, Eye, EyeOff, Pencil, Check, X } from 'lucide-react';
+import {
+  ChevronUp,
+  ChevronDown,
+  Trash2,
+  Eye,
+  EyeOff,
+  Pencil,
+  Check,
+  X,
+  PanelLeft,
+  PanelRight,
+} from 'lucide-react';
 import type { SectionMeta } from '@/components/dashboard/resume-component';
+import type { SectionColumn } from '@/lib/utils/section-helpers';
 import { useTranslations } from '@/lib/i18n';
 
 interface SectionHeaderProps {
@@ -18,6 +30,12 @@ interface SectionHeaderProps {
   isFirst: boolean;
   isLast: boolean;
   canDelete: boolean;
+  /** Two-column templates only: show the main/sidebar column toggle. */
+  showColumnControl?: boolean;
+  /** The column this section currently resolves to. */
+  column?: SectionColumn;
+  /** Move the section to the given column. */
+  onSetColumn?: (column: SectionColumn) => void;
   children?: React.ReactNode;
 }
 
@@ -40,6 +58,9 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
   isFirst,
   isLast,
   canDelete,
+  showColumnControl = false,
+  column,
+  onSetColumn,
   children,
 }) => {
   const { t } = useTranslations();
@@ -161,6 +182,33 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
 
         {/* Section Controls */}
         <div className="flex items-center gap-1">
+          {/* Column Toggle (two-column templates only). Flips the section
+              between the main column and the sidebar. */}
+          {!isPersonalInfo && showColumnControl && onSetColumn && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-steel-grey hover:text-ink-soft"
+              onClick={() => onSetColumn(column === 'sidebar' ? 'main' : 'sidebar')}
+              aria-label={
+                column === 'sidebar'
+                  ? t('builder.sectionHeader.moveToMain')
+                  : t('builder.sectionHeader.moveToSidebar')
+              }
+              title={
+                column === 'sidebar'
+                  ? t('builder.sectionHeader.moveToMain')
+                  : t('builder.sectionHeader.moveToSidebar')
+              }
+            >
+              {column === 'sidebar' ? (
+                <PanelLeft className="w-4 h-4" />
+              ) : (
+                <PanelRight className="w-4 h-4" />
+              )}
+            </Button>
+          )}
+
           {/* Visibility Toggle. The parent container already applies
               opacity-60 when hidden (line 91), which carries the visual
               "faded" cue for the hidden state. A conditional text color

@@ -128,6 +128,14 @@
     },
     "additionalForm": {
       "instructions": "Enter items separated by new lines (press Enter for each item).",
+      "skillsHeading": "Skill Categories",
+      "skillsHint": "Group skills into categories (e.g. Machine Learning, Backend). Leave a single category for a flat list.",
+      "addCategory": "Add Category",
+      "addFirstCategory": "Add First Category",
+      "noCategories": "No skill categories yet.",
+      "categoryName": "Category Name",
+      "categoryNamePlaceholder": "Machine Learning",
+      "removeCategory": "Remove category",
       "placeholders": {
         "technicalSkills": "React\nTypeScript\nNode.js",
         "languages": "English\nSpanish",
@@ -144,7 +152,7 @@
       "addCustomSectionButton": "Add Custom Section",
       "sectionTypes": {
         "textBlockLabel": "Text Block",
-        "textBlockDescription": "Single text area (like Summary)",
+        "textBlockDescription": "Formatted text with bold, italic, and links",
         "itemListLabel": "Item List",
         "itemListDescription": "Multiple entries with details (like Experience)",
         "stringListLabel": "Skill List",
@@ -168,6 +176,8 @@
       "showSection": "Show section",
       "moveUp": "Move up",
       "moveDown": "Move down",
+      "moveToSidebar": "Move to sidebar",
+      "moveToMain": "Move to main column",
       "deleteSection": "Delete section",
       "deleteTitle": "Delete Section",
       "deleteDescription": "Are you sure you want to delete \"{name}\"? This action cannot be undone."
@@ -207,10 +217,11 @@
         "title": "Select Items to Regenerate",
         "subtitle": "Choose which parts of your resume you want to improve",
         "experience": "Work Experience",
+        "research": "Research",
         "projects": "Projects",
         "skills": "Technical Skills",
         "noItemsSelected": "Please select at least one item",
-        "noItemsAvailable": "No items available to regenerate. Add experience, projects, or skills first.",
+        "noItemsAvailable": "No items available to regenerate. Add experience, research, projects, or skills first.",
         "itemCount": {
           "one": "{count} item",
           "other": "{count} items"
@@ -275,7 +286,10 @@
       "stats": {
         "keywordsExtracted": "{count} keywords extracted",
         "matchesFound": "{count} matches found",
-        "matchRateLabel": "Match Rate:"
+        "matchRateLabel": "Match Rate:",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {
@@ -285,7 +299,7 @@
         "title": "Title",
         "organization": "Organization",
         "location": "Location",
-        "years": "Years",
+        "years": "Month Year — Month Year",
         "descriptionPoints": "Description Points"
       },
       "actions": {
@@ -315,6 +329,21 @@
           "location": "Remote / City",
           "years": "Jan 2020 - Present",
           "description": "Describe your achievement..."
+        }
+      },
+      "research": {
+        "addResearch": "Add Research",
+        "addFirstResearch": "Add First Research",
+        "fields": {
+          "title": "Research Title",
+          "institution": "Institution"
+        },
+        "placeholders": {
+          "title": "Graduate Research Assistant",
+          "institution": "University / Lab",
+          "location": "Remote / City",
+          "years": "Sep 2018 - Jun 2020",
+          "description": "Describe your research contribution..."
         }
       },
       "education": {
@@ -349,6 +378,20 @@
           "website": "https://project-demo.com",
           "description": "Project detail..."
         }
+      },
+      "hobbies": {
+        "addHobby": "Add Hobby",
+        "addFirstHobby": "Add First Hobby",
+        "fields": {
+          "name": "Hobby Name",
+          "where": "Where"
+        },
+        "placeholders": {
+          "name": "Photography",
+          "where": "Club / City / Organisation",
+          "years": "Jan 2020 - Present",
+          "description": "What you did or learned..."
+        }
       }
     },
     "formatting": {
@@ -382,6 +425,18 @@
         "vivid": {
           "name": "Vivid",
           "description": "Colorful two-column layout with accent headers and arrow bullets"
+        },
+        "compactSidebar": {
+          "name": "Compact Sidebar",
+          "description": "Experience and education in the main column; skills, languages, projects and hobbies in a compact sidebar"
+        },
+        "modernSidebar": {
+          "name": "Draft Sidebar",
+          "description": "Draft sidebar layout — identity, photo and contacts on the right; experience on the left"
+        },
+        "modernSidebarAts": {
+          "name": "Modern Sidebar",
+          "description": "Identity, photo and contacts in the right sidebar; experience and education in the main column"
         }
       },
       "accentColor": "Accent Color",
@@ -400,6 +455,8 @@
         "right": "Right"
       },
       "spacing": "Spacing",
+      "mainColumn": "Main column",
+      "sidebarColumn": "Sidebar column",
       "spacingSection": "Section",
       "spacingItems": "Items",
       "spacingLines": "Lines",
@@ -416,6 +473,9 @@
       "options": "Options",
       "compactMode": "Compact Mode",
       "contactIcons": "Contact Icons",
+      "showPhoto": "Show Photo",
+      "showPhotoHint": "Hide for stronger ATS / US-market compatibility",
+      "compactProjectLinks": "Compact Projects",
       "effectiveOutput": "Effective Output",
       "effectiveMargins": "Margins (mm): T{top} B{bottom} L{left} R{right}",
       "effectiveSectionGap": "Section Gap",
@@ -426,7 +486,9 @@
       "effectiveHeaderFont": "Header Font",
       "effectiveBodyFont": "Body Font",
       "compactHint": "Compact mode tightens spacing and line height. Margins and base font size stay literal.",
-      "resetDefaults": "Reset to Defaults"
+      "resetDefaults": "Reset to Defaults",
+      "setDefaults": "Set as Defaults",
+      "defaultsSaved": "Default formatting saved"
     },
     "personalInfoForm": {
       "placeholders": {
@@ -477,6 +539,7 @@
     "questionProgress": "Question {current} of {total}",
     "itemType": {
       "experience": "Experience",
+      "research": "Research",
       "project": "Project"
     },
     "shortcutHint": "Press Shift+Enter for new line, Cmd/Ctrl+Enter to continue",
@@ -536,6 +599,12 @@
     "noApiKeyMessage": "> No API key configured. Resume tailoring requires an LLM provider.",
     "configureApiKey": "Configure API Key",
     "configureApiKeyFirst": "Configure API Key First",
+    "checklistGate": {
+      "intro": "Research the role before pasting the job description",
+      "unlocked": "Research complete — paste the job description below",
+      "locked": "Complete the four research steps to unlock",
+      "buttonLocked": "Complete Research Checklist to Continue"
+    },
     "charactersCount": "{count} chars",
     "matchScore": "Match Score",
     "suggestions": "Suggestions",
@@ -554,8 +623,9 @@
       "warningMessage": "Please confirm these additions exist in your original resume or are reflected in your descriptions",
       "summaryChanges": "Summary Changes",
       "skillChanges": "Skill Changes",
-      "descriptionChanges": "Experience Description Changes",
+      "descriptionChanges": "Description Changes",
       "experienceChanges": "Experience Entry Changes",
+      "researchChanges": "Research Changes",
       "educationChanges": "Education Changes",
       "projectChanges": "Project Changes",
       "certificationChanges": "Certification Changes",
@@ -601,6 +671,10 @@
     "lightMode": "Light",
     "darkMode": "Dark",
     "systemMode": "System",
+    "appearance": {
+      "title": "Appearance",
+      "description": "Pick a light or dark canvas, or follow your operating system's setting."
+    },
     "dangerZone": "Danger Zone",
     "clearApiKeys": "Clear API Keys",
     "clearApiKeysDescription": "Removes all stored API keys from the configuration. This action cannot be undone.",
@@ -765,7 +839,10 @@
     "pageCountSingular": "{count} page",
     "pageCountPlural": "{count} pages",
     "zoomIn": "Zoom in",
-    "zoomOut": "Zoom out"
+    "zoomOut": "Zoom out",
+    "rendering": "Rendering preview...",
+    "renderError": "Couldn't render the preview.",
+    "retry": "Retry"
   },
   "resume": {
     "personalInfo": {
@@ -782,10 +859,12 @@
       "personalInfo": "Personal Info",
       "summary": "Summary",
       "experience": "Experience",
+      "research": "Research",
       "education": "Education",
       "projects": "Projects",
       "skills": "Skills & Awards",
       "skillsOnly": "Skills",
+      "hobbies": "Hobbies",
       "certifications": "Training & Certifications",
       "languages": "Languages",
       "awards": "Awards",

@@ -34,7 +34,15 @@ export const ResumeClean: React.FC<ResumeCleanProps> = ({
   showContactIcons = false,
   additionalSectionLabels,
 }) => {
-  const { personalInfo, summary, workExperience, education, personalProjects, additional } = data;
+  const {
+    personalInfo,
+    summary,
+    workExperience,
+    research,
+    education,
+    personalProjects,
+    additional,
+  } = data;
 
   const sortedSections = getSortedSections(data);
 
@@ -161,6 +169,22 @@ export const ResumeClean: React.FC<ResumeCleanProps> = ({
             <h3 className={styles.sectionTitle}>{section.displayName}</h3>
             <div className={baseStyles['resume-items']}>
               {workExperience.map((exp) => (
+                <div key={exp.id} className={baseStyles['resume-item']}>
+                  {renderEntryHeader(exp.company, exp.title, exp.location, exp.years)}
+                  {renderBullets(exp.description)}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+
+      case 'research':
+        if (!research || research.length === 0) return null;
+        return (
+          <div key={section.id} className={baseStyles['resume-section']}>
+            <h3 className={styles.sectionTitle}>{section.displayName}</h3>
+            <div className={baseStyles['resume-items']}>
+              {research.map((exp) => (
                 <div key={exp.id} className={baseStyles['resume-item']}>
                   {renderEntryHeader(exp.company, exp.title, exp.location, exp.years)}
                   {renderBullets(exp.description)}

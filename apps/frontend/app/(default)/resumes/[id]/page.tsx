@@ -4,22 +4,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import Resume, { ResumeData } from '@/components/dashboard/resume-component';
+import { type ResumeData } from '@/components/dashboard/resume-component';
+import { PaginatedPreview } from '@/components/preview';
+import { DEFAULT_TEMPLATE_SETTINGS, type TemplateSettings } from '@/lib/types/template-settings';
 import {
   fetchResume,
   downloadResumePdf,
   getResumePdfUrl,
   deleteResume,
   retryProcessing,
-  renameResume,
 } from '@/lib/api/resume';
 import { useStatusCache } from '@/lib/context/status-cache';
-import { ArrowLeft, Edit, Download, Loader2, AlertCircle, Sparkles, Pencil } from 'lucide-react';
+import { ArrowLeft, Edit, Download, Loader2, AlertCircle, Sparkles } from 'lucide-react';
 import { EnrichmentModal } from '@/components/enrichment/enrichment-modal';
 import { useTranslations } from '@/lib/i18n';
 import { withLocalizedDefaultSections } from '@/lib/utils/section-helpers';
 import { useLanguage } from '@/lib/context/language-context';
-import { downloadBlobAsFile, openUrlInNewTab, sanitizeFilename } from '@/lib/utils/download';
+import { buildResumeFilename, downloadBlobAsFile, openUrlInNewTab } from '@/lib/utils/download';
 
 type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
@@ -42,15 +43,53 @@ export default function ResumeViewerPage() {
   const [isRetrying, setIsRetrying] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [resumeTitle, setResumeTitle] = useState<string | null>(null);
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [editingTitleValue, setEditingTitleValue] = useState('');
+  const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+
+  const [templateSettings, setTemplateSettings] =
+    useState<TemplateSettings>(DEFAULT_TEMPLATE_SETTINGS);
 
   const resumeId = params?.id as string;
 
-  const localizedResumeData = useMemo(() => {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setProfilePhoto(localStorage.getItem('profile_photo'));
+    // Prefer this resume's saved settings; fall back to the global key.
+    const saved =
+      (resumeId && localStorage.getItem(`resume_builder_settings_${resumeId}`)) ??
+      localStorage.getItem('resume_builder_settings');
+    if (saved) {
+      try {
+        setTemplateSettings(JSON.parse(saved) as TemplateSettings);
+      } catch {
+        // ignore corrupt entry, use defaults
+      }
+    }
+  }, [resumeId]);
+
+  const resumeWithPhoto = useMemo(() => {
     if (!resumeData) return null;
-    return withLocalizedDefaultSections(resumeData, t);
-  }, [resumeData, t]);
+    if (!profilePhoto) return resumeData;
+    return {
+      ...resumeData,
+      personalInfo: {
+        ...(resumeData.personalInfo || {}),
+        photoUrl: profilePhoto,
+      },
+    } as ResumeData;
+  }, [resumeData, profilePhoto]);
+
+  const localizedResumeData = useMemo(() => {
+    if (!resumeWithPhoto) return null;
+    return withLocalizedDefaultSections(resumeWithPhoto, t);
+  }, [resumeWithPhoto, t]);
+
+  const displayTitle = useMemo(() => {
+    const pi = resumeData?.personalInfo;
+    if (pi?.targetJobTitle && pi?.targetCompany) {
+      return `${pi.targetJobTitle} @ ${pi.targetCompany}`;
+    }
+    return pi?.targetJobTitle || pi?.targetCompany || resumeTitle || null;
+  }, [resumeData, resumeTitle]);
 
   useEffect(() => {
     if (!resumeId) return;
@@ -89,6 +128,13 @@ export default function ResumeViewerPage() {
         }
       } catch (err) {
         console.error('Failed to load resume:', err);
+        if (err instanceof Error && err.message.includes('404')) {
+          if (localStorage.getItem('master_resume_id') === resumeId) {
+            localStorage.removeItem('master_resume_id');
+          }
+          router.replace('/dashboard');
+          return;
+        }
         setError(t('resumeViewer.errors.failedToLoad'));
       } finally {
         setLoading(false);
@@ -97,7 +143,7 @@ export default function ResumeViewerPage() {
 
     loadResume();
     setIsMasterResume(localStorage.getItem('master_resume_id') === resumeId);
-  }, [resumeId, t]);
+  }, [resumeId, t, router]);
 
   const handleRetryProcessing = async () => {
     if (!resumeId) return;
@@ -122,29 +168,6 @@ export default function ResumeViewerPage() {
     router.push(`/builder?id=${resumeId}`);
   };
 
-  const handleTitleSave = async () => {
-    const trimmed = editingTitleValue.trim();
-    if (!trimmed || trimmed === resumeTitle) {
-      setIsEditingTitle(false);
-      return;
-    }
-    try {
-      await renameResume(resumeId, trimmed);
-      setResumeTitle(trimmed);
-    } catch (err) {
-      console.error('Failed to rename resume:', err);
-    }
-    setIsEditingTitle(false);
-  };
-
-  const handleTitleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      handleTitleSave();
-    } else if (e.key === 'Escape') {
-      setIsEditingTitle(false);
-    }
-  };
-
   // Reload resume data after enrichment
   const reloadResumeData = async () => {
     try {
@@ -166,14 +189,29 @@ export default function ResumeViewerPage() {
   const handleDownload = async () => {
     setIsDownloading(true);
     try {
-      const blob = await downloadResumePdf(resumeId, undefined, uiLanguage);
-      const filename = sanitizeFilename(resumeTitle, resumeId, 'resume');
+      const blob = await downloadResumePdf(
+        resumeId,
+        templateSettings,
+        uiLanguage,
+        profilePhoto ?? undefined,
+        resumeData ?? undefined
+      );
+      const userName = resumeData?.personalInfo?.name?.trim() || null;
+      const targetCompany = resumeData?.personalInfo?.targetCompany?.trim() || null;
+      const targetJobTitle = resumeData?.personalInfo?.targetJobTitle?.trim() || null;
+      const filename = buildResumeFilename(
+        userName,
+        targetCompany,
+        resumeId,
+        'resume',
+        targetJobTitle
+      );
       downloadBlobAsFile(blob, filename);
       setShowDownloadSuccessDialog(true);
     } catch (err) {
       console.error('Failed to download resume:', err);
       if (err instanceof TypeError && err.message.includes('Failed to fetch')) {
-        const fallbackUrl = getResumePdfUrl(resumeId, undefined, uiLanguage);
+        const fallbackUrl = getResumePdfUrl(resumeId, templateSettings, uiLanguage);
         const didOpen = openUrlInNewTab(fallbackUrl);
         if (!didOpen) {
           alert(t('common.popupBlocked', { url: fallbackUrl }));
@@ -283,104 +321,64 @@ export default function ResumeViewerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background py-12 px-4 md:px-8 overflow-y-auto">
-      <div className="max-w-7xl mx-auto">
-        {/* Header Actions */}
-        <div className="mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 no-print">
-          <Button variant="outline" onClick={() => router.push('/dashboard')}>
-            <ArrowLeft className="w-4 h-4" />
-            {t('nav.backToDashboard')}
-          </Button>
+    <div className="min-h-screen bg-background overflow-y-auto">
+      {/* Builder-style header strip (parity with /builder) */}
+      <div className="border-b border-black bg-background no-print py-3 px-6 md:px-8">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-4 flex-wrap">
+              <Button
+                variant="link"
+                onClick={() => router.push('/dashboard')}
+                className="-ml-1 h-7 py-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {t('nav.backToDashboard')}
+              </Button>
+              <h1 className="font-serif text-xl md:text-2xl text-black tracking-tight uppercase leading-none">
+                {t('nav.builder')}
+              </h1>
+              {displayTitle && (
+                <span className="text-xs font-mono text-steel-grey uppercase tracking-wider truncate">
+                  <span className="text-black font-bold">{displayTitle}</span>
+                </span>
+              )}
+              <span className="text-xs font-mono text-blue-700 uppercase tracking-wide font-bold">
+                {'// VIEW MODE'}
+              </span>
+            </div>
+          </div>
 
-          <div className="flex gap-3">
+          <div className="flex gap-3 items-center mt-2 md:mt-0">
             {isMasterResume && (
-              <Button onClick={() => setShowEnrichmentModal(true)} className="gap-2">
+              <Button size="sm" onClick={() => setShowEnrichmentModal(true)} className="gap-2">
                 <Sparkles className="w-4 h-4" />
                 {t('resumeViewer.enhanceResume')}
               </Button>
             )}
-            <Button variant="outline" onClick={handleEdit}>
+            <Button variant="outline" size="sm" onClick={handleEdit}>
               <Edit className="w-4 h-4" />
               {t('dashboard.editResume')}
             </Button>
-            <Button variant="success" onClick={handleDownload} disabled={isDownloading}>
+            <Button variant="success" size="sm" onClick={handleDownload} disabled={isDownloading}>
               <Download className="w-4 h-4" />
               {isDownloading ? t('common.generating') : t('resumeViewer.downloadResume')}
             </Button>
+            <Button variant="destructive" size="sm" onClick={() => setShowDeleteDialog(true)}>
+              {isMasterResume
+                ? t('confirmations.deleteMasterResumeTitle')
+                : t('dashboard.deleteResume')}
+            </Button>
           </div>
-        </div>
-
-        {/* Editable Title (tailored resumes only) */}
-        {!isMasterResume && (
-          <div className="mb-6 no-print">
-            {isEditingTitle ? (
-              <input
-                type="text"
-                value={editingTitleValue}
-                onChange={(e) => setEditingTitleValue(e.target.value)}
-                onBlur={handleTitleSave}
-                onKeyDown={handleTitleKeyDown}
-                autoFocus
-                maxLength={80}
-                placeholder={t('resumeViewer.titlePlaceholder')}
-                className="font-serif text-2xl font-bold border-b-2 border-black bg-transparent outline-none w-full max-w-xl px-0 py-1"
-              />
-            ) : (
-              <button
-                onClick={() => {
-                  setEditingTitleValue(resumeTitle || '');
-                  setIsEditingTitle(true);
-                }}
-                className="group flex items-center gap-2 cursor-pointer bg-transparent border-none p-0"
-              >
-                <h2
-                  className={`font-serif text-2xl font-bold border-b-2 border-transparent group-hover:border-black transition-colors ${!resumeTitle ? 'text-steel-grey' : ''}`}
-                >
-                  {resumeTitle || t('resumeViewer.titlePlaceholder')}
-                </h2>
-                <Pencil
-                  className={`w-4 h-4 transition-opacity ${resumeTitle ? 'opacity-0 group-hover:opacity-60' : 'opacity-40 group-hover:opacity-60'}`}
-                />
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Resume Viewer */}
-        <div className="flex justify-center pb-4">
-          <div className="resume-print w-full max-w-[250mm] shadow-sw-lg border-2 border-black bg-white">
-            <Resume
-              resumeData={localizedResumeData || resumeData}
-              additionalSectionLabels={{
-                technicalSkills: t('resume.additionalLabels.technicalSkills'),
-                languages: t('resume.additionalLabels.languages'),
-                certifications: t('resume.additionalLabels.certifications'),
-                awards: t('resume.additionalLabels.awards'),
-              }}
-              sectionHeadings={{
-                summary: t('resume.sections.summary'),
-                experience: t('resume.sections.experience'),
-                education: t('resume.sections.education'),
-                projects: t('resume.sections.projects'),
-                certifications: t('resume.sections.certifications'),
-                skills: t('resume.sections.skillsOnly'),
-                languages: t('resume.sections.languages'),
-                awards: t('resume.sections.awards'),
-                links: t('resume.sections.links'),
-              }}
-              fallbackLabels={{ name: t('resume.defaults.name') }}
-            />
-          </div>
-        </div>
-
-        <div className="flex justify-end pt-4 no-print">
-          <Button variant="destructive" onClick={() => setShowDeleteDialog(true)}>
-            {isMasterResume
-              ? t('confirmations.deleteMasterResumeTitle')
-              : t('dashboard.deleteResume')}
-          </Button>
         </div>
       </div>
+
+      <PaginatedPreview
+        resumeData={localizedResumeData || resumeWithPhoto || resumeData}
+        settings={templateSettings}
+        initialZoom={1.25}
+        showMarginToggle={false}
+      />
 
       <ConfirmDialog
         open={showDeleteDialog}

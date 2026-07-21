@@ -1,0 +1,89 @@
+@import './_tokens.css';
+
+/*
+  Modern Sidebar Template
+  ID: modern-sidebar
+
+  Adapted from the Compact Sidebar template. The candidate's identity (name,
+  title, photo, contacts) lives at the top of the right sidebar instead of a
+  full-width header, so there is no top header band. Main column carries the
+  body content (experience, education); sidebar carries the profile + supporting
+  sections.
+*/
+
+.grid {
+  display: grid;
+  grid-template-columns: 60% 40%; /* Wider sidebar for the profile + extra sections */
+  gap: var(--section-gap);
+  align-items: start;
+}
+
+/*
+  ATS variant. The sidebar (identity) is emitted before the main column in the
+  DOM so the tagged PDF's logical reading order leads with name/title/contact.
+  Explicit grid placement keeps the visual layout identical to `.grid`
+  (main 60% left, sidebar 40% right) despite the swapped source order.
+*/
+.gridAts {
+  display: grid;
+  grid-template-columns: 60% 40%;
+  gap: var(--section-gap);
+  align-items: start;
+}
+
+.gridAts .mainColumn {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.gridAts .sidebarColumn {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Flatter section dividers for the ATS variant (lighter rule). */
+.gridAts h3 {
+  border-bottom-color: var(--resume-border-tertiary);
+}
+
+.mainColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  padding-right: 0.875rem;
+  border-right: 1px solid var(--resume-border-tertiary);
+  overflow: hidden;
+}
+
+.sidebarColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  padding-left: 0.75rem;
+  overflow: hidden;
+  min-width: 0;
+}
+
+/* Profile block: identity at the top of the sidebar (name, title, photo, contacts). */
+.profileBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--item-gap);
+}
+
+/* Stacked contact details: one item per line. */
+.contactList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  word-break: break-word;
+}
+
+/* Categorized skills: a small label followed by the comma-joined skills. */
+.skillCategory {
+  margin-bottom: var(--item-gap);
+}
+
+.skillCategoryLabel {
+  font-weight: 700;
+}

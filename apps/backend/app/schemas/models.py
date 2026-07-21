@@ -122,13 +122,17 @@ class PersonalInfo(BaseModel):
     """Personal information section."""
 
     name: str = ""
-    title: str = ""
+    title: str | None = None
     email: str = ""
     phone: str = ""
     location: str = ""
     website: str | None = None
     linkedin: str | None = None
     github: str | None = None
+    targetJobTitle: str | None = None
+    targetCompany: str | None = None
+    motivation: str | None = None
+    applicationFormLink: str | None = None
 
 
 class Experience(BaseModel):
@@ -139,6 +143,8 @@ class Experience(BaseModel):
     company: str = ""
     location: str | None = None
     years: str = ""
+    github: str | None = None
+    website: str | None = None
     description: list[str] = Field(default_factory=list)
 
     @field_validator("description", mode="before")
@@ -179,10 +185,38 @@ class Project(BaseModel):
         return _coerce_string_list(value)
 
 
+class Hobby(BaseModel):
+    """Hobby entry."""
+
+    id: int = 0
+    name: str = ""
+    where: str | None = None
+    years: str = ""
+    description: list[str] = Field(default_factory=list)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def _normalize_description(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
+
+class SkillCategory(BaseModel):
+    """A named group of skills (e.g. 'Machine Learning')."""
+
+    name: str = ""
+    skills: list[str] = Field(default_factory=list)
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _normalize_skills(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
+
 class AdditionalInfo(BaseModel):
     """Additional information section."""
 
     technicalSkills: list[str] = Field(default_factory=list)
+    skillCategories: list[SkillCategory] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     certificationsTraining: list[str] = Field(default_factory=list)
     awards: list[str] = Field(default_factory=list)
@@ -210,6 +244,7 @@ class SectionMeta(BaseModel):
     isDefault: bool = True  # True for built-in sections
     isVisible: bool = True  # Whether to show in resume
     order: int = 0  # Display order (0 = first after personalInfo)
+    column: Literal["main", "sidebar"] | None = None  # Two-column templates; None = template default
 
 
 class CustomSectionItem(BaseModel):
@@ -294,13 +329,22 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "order": 2,
     },
     {
+        "id": "research",
+        "key": "research",
+        "displayName": "Research",
+        "sectionType": SectionType.ITEM_LIST,
+        "isDefault": True,
+        "isVisible": True,
+        "order": 3,
+    },
+    {
         "id": "education",
         "key": "education",
         "displayName": "Education",
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 3,
+        "order": 4,
     },
     {
         "id": "personalProjects",
@@ -309,7 +353,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 4,
+        "order": 5,
     },
     {
         "id": "additional",
@@ -318,7 +362,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.STRING_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 5,
+        "order": 6,
     },
 ]
 
@@ -345,8 +389,10 @@ class ResumeData(BaseModel):
     personalInfo: PersonalInfo = Field(default_factory=PersonalInfo)
     summary: str = ""
     workExperience: list[Experience] = Field(default_factory=list)
+    research: list[Experience] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     personalProjects: list[Project] = Field(default_factory=list)
+    hobbies: list[Hobby] = Field(default_factory=list)
     additional: AdditionalInfo = Field(default_factory=AdditionalInfo)
 
     # NEW: Section metadata and custom sections
@@ -410,6 +456,10 @@ class ResumeSummary(BaseModel):
     created_at: str
     updated_at: str
     title: str | None = None
+    targetJobTitle: str | None = None
+    targetCompany: str | None = None
+    application_status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"] = "not_applied"
+    applied_at: str | None = None
 
 
 class ResumeListResponse(BaseModel):
@@ -461,6 +511,7 @@ class ResumeFieldDiff(BaseModel):
         "summary",
         "certification",
         "experience",
+        "research",
         "education",
         "project",
         "language",
@@ -712,6 +763,12 @@ class UpdateTitleRequest(BaseModel):
     """Request to update resume title."""
 
     title: str
+
+
+class UpdateApplicationStatusRequest(BaseModel):
+    """Request to update the application status for a resume."""
+
+    status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"]
 
 
 class ResetDatabaseRequest(BaseModel):

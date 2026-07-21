@@ -18,6 +18,12 @@ import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 import Settings from 'lucide-react/dist/esm/icons/settings';
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle';
+import Upload from 'lucide-react/dist/esm/icons/upload';
+import X from 'lucide-react/dist/esm/icons/x';
+import Search from 'lucide-react/dist/esm/icons/search';
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal';
+import Copy from 'lucide-react/dist/esm/icons/copy';
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 
 import {
   fetchResume,
@@ -25,8 +31,13 @@ import {
   deleteResume,
   retryProcessing,
   fetchJobDescription,
+  updateApplicationStatus,
+  exportApplications,
+  cloneResume,
   type ResumeListItem,
+  type ApplicationStatus,
 } from '@/lib/api/resume';
+import { downloadBlobAsFile } from '@/lib/utils/download';
 import { useStatusCache } from '@/lib/context/status-cache';
 
 type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed' | 'loading';
@@ -40,7 +51,20 @@ export default function DashboardPage() {
   const [isRetrying, setIsRetrying] = useState(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
   const [isMasterChoiceDialogOpen, setIsMasterChoiceDialogOpen] = useState(false);
+  const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [companyFilter, setCompanyFilter] = useState<string>('__all__');
+  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | '__all__'>('__all__');
+  const [isExporting, setIsExporting] = useState(false);
+  const [backupPending, setBackupPending] = useState(false);
   const router = useRouter();
+
+  // Row-level action state
+  const [showDeleteRowDialog, setShowDeleteRowDialog] = useState(false);
+  const [resumeToDelete, setResumeToDelete] = useState<string | null>(null);
+  const [cloningResumeId, setCloningResumeId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   // Status cache for optimistic counter updates and LLM status check
   const {
@@ -56,7 +80,217 @@ export default function DashboardPage() {
   // Lightweight in-memory cache for job snippets to avoid N+1 refetches
   const jobSnippetCacheRef = useRef<Record<string, string>>({});
 
+  // Load profile photo from localStorage on mount
+  useEffect(() => {
+    const stored = localStorage.getItem('profile_photo');
+    if (stored) setProfilePhoto(stored);
+  }, []);
+
+  // Track whether a backup export is pending (set by builder after save)
+  useEffect(() => {
+    setBackupPending(localStorage.getItem('backup_pending') === 'true');
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'backup_pending') {
+        setBackupPending(e.newValue === 'true');
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Close kebab menu when clicking outside
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleClickOutside = () => setOpenMenuId(null);
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, [openMenuId]);
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const src = ev.target?.result as string;
+      const img = new Image();
+      img.onload = () => {
+        // The photo is stored as-is (no cropping) so its aspect ratio is up to
+        // the user — templates that want a square avatar object-fit:cover it at
+        // render time. Downscale only (never upscale a small upload) so the
+        // longest edge is at most 800px: enough for print at the sizes templates
+        // render the photo, while keeping the stored data URL small.
+        const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+
+        // Draw the full image to a scratch canvas, then progressively halve down
+        // to the target. A single large-ratio canvas downscale aliases fine
+        // textures (e.g. a fabric weave) into moiré; halving in <=2x steps lets
+        // the browser anti-alias cleanly at each step.
+        let current = document.createElement('canvas');
+        current.width = img.width;
+        current.height = img.height;
+        const sctx = current.getContext('2d');
+        if (!sctx) return;
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.drawImage(img, 0, 0);
+
+        while (current.width > targetW * 2) {
+          const nextW = Math.max(targetW, Math.round(current.width / 2));
+          const nextH = Math.max(targetH, Math.round(current.height / 2));
+          const next = document.createElement('canvas');
+          next.width = nextW;
+          next.height = nextH;
+          const nctx = next.getContext('2d');
+          if (!nctx) return;
+          nctx.imageSmoothingEnabled = true;
+          nctx.imageSmoothingQuality = 'high';
+          nctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, nextW, nextH);
+          current = next;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, targetW, targetH);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+        localStorage.setItem('profile_photo', dataUrl);
+        setProfilePhoto(dataUrl);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleRemovePhoto = () => {
+    localStorage.removeItem('profile_photo');
+    setProfilePhoto(null);
+  };
+
+  const handleStatusChange = async (resumeId: string, status: ApplicationStatus) => {
+    // Optimistic update
+    const previous = tailoredResumes;
+    setTailoredResumes((curr) =>
+      curr.map((r) =>
+        r.resume_id === resumeId
+          ? {
+              ...r,
+              application_status: status,
+              applied_at:
+                status === 'applied' && !r.applied_at
+                  ? new Date().toISOString()
+                  : status !== 'applied'
+                    ? null
+                    : (r.applied_at ?? null),
+            }
+          : r
+      )
+    );
+    try {
+      const updated = await updateApplicationStatus(resumeId, status);
+      setTailoredResumes((curr) =>
+        curr.map((r) => (r.resume_id === resumeId ? { ...r, ...updated } : r))
+      );
+    } catch (err) {
+      console.error('Failed to update application status:', err);
+      setTailoredResumes(previous);
+    }
+  };
+
+  const formatAppliedAt = (iso: string | null | undefined): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const dateLocale =
+      locale === 'es' ? 'es-ES' : locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : 'en-US';
+    return d.toLocaleString(dateLocale, {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const handleExportAll = async () => {
+    try {
+      setIsExporting(true);
+      // Collect remarks from localStorage (per resume)
+      const remarksMap: Record<string, string> = {};
+      tailoredResumes.forEach((r) => {
+        const raw = localStorage.getItem(`resume_builder_remarks_${r.resume_id}`);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as { enabled?: boolean; text?: string };
+            if (parsed.enabled && parsed.text?.trim()) {
+              remarksMap[r.resume_id] = parsed.text;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      });
+      const profilePhotoData = localStorage.getItem('profile_photo') ?? undefined;
+      const blob = await exportApplications({
+        remarks: remarksMap,
+        photoUrl: profilePhotoData,
+        locale,
+      });
+      if (blob) {
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+        downloadBlobAsFile(blob, `applications_${ts}.zip`);
+        localStorage.removeItem('backup_pending');
+        setBackupPending(false);
+      }
+    } catch (err) {
+      console.error('Export failed:', err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleCloneResume = async (resumeId: string) => {
+    setOpenMenuId(null);
+    setCloningResumeId(resumeId);
+    try {
+      await cloneResume(resumeId);
+      await loadTailoredResumes();
+    } catch (err) {
+      console.error('Failed to clone resume:', err);
+    } finally {
+      setCloningResumeId(null);
+    }
+  };
+
+  const handleDeleteRowRequest = (resumeId: string) => {
+    setOpenMenuId(null);
+    setResumeToDelete(resumeId);
+    setShowDeleteRowDialog(true);
+  };
+
+  const confirmDeleteRow = async () => {
+    if (!resumeToDelete) return;
+    try {
+      await deleteResume(resumeToDelete);
+      setTailoredResumes((prev) => prev.filter((r) => r.resume_id !== resumeToDelete));
+      decrementResumes();
+    } catch (err) {
+      console.error('Failed to delete resume:', err);
+    } finally {
+      setResumeToDelete(null);
+      setShowDeleteRowDialog(false);
+    }
+  };
+
   // Check if LLM is configured (API key is set)
+
   const isLlmConfigured = !statusLoading && systemStatus?.llm_configured;
 
   const isTailorEnabled =
@@ -305,12 +539,33 @@ export default function DashboardPage() {
     return Math.abs(hash);
   };
 
-  const totalCards = 1 + tailoredResumes.length + 1;
-  const fillerCount = Math.max(0, (5 - (totalCards % 5)) % 5);
-  const extraFillerCount = 5;
-  // Use Tailwind classes for fillers now that we have them in config or use specific hex if needed
-  // Using the hex values from before to maintain exact look, or we could map them to variants
-  const fillerPalette = ['bg-secondary', 'bg-[#D8D8D2]', 'bg-[#CFCFC7]', 'bg-[#E0E0D8]'];
+  // Derived filter values
+  const companyOptions = Array.from(
+    new Set(
+      tailoredResumes
+        .map((r) => (r.targetCompany || '').trim())
+        .filter((c): c is string => Boolean(c))
+    )
+  ).sort();
+
+  const filteredResumes = tailoredResumes.filter((r) => {
+    if (statusFilter !== '__all__' && (r.application_status ?? 'not_applied') !== statusFilter) {
+      return false;
+    }
+    if (companyFilter !== '__all__' && (r.targetCompany || '') !== companyFilter) {
+      return false;
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const haystack = [r.targetJobTitle, r.targetCompany, r.title, r.filename, r.jobSnippet]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+
+  const filtersActive =
+    searchQuery.trim().length > 0 || companyFilter !== '__all__' || statusFilter !== '__all__';
 
   return (
     <div className="space-y-6">
@@ -337,16 +592,287 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <SwissGrid>
+      {/* Profile Photo Upload */}
+      <div className="border-2 border-black bg-card p-4 shadow-sw-default flex items-start gap-6">
+        <div className="flex flex-col items-center gap-2 flex-shrink-0">
+          {profilePhoto ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={profilePhoto}
+              alt="Profile"
+              width={110}
+              height={110}
+              className="w-[110px] h-[110px] object-cover border-2 border-black"
+            />
+          ) : (
+            <div className="w-[110px] h-[110px] border-2 border-black bg-secondary flex items-center justify-center">
+              <span className="font-mono text-xs text-steel-grey uppercase text-center px-2">
+                No Photo
+              </span>
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-2">
+          <h2 className="font-mono text-xs font-bold uppercase tracking-wider">Profile Photo</h2>
+          <p className="font-mono text-xs text-steel-grey leading-relaxed">
+            Used across all resume templates and shown as-is — not cropped — so the photo&apos;s
+            shape is up to you.
+            <br />
+            Recommended: portrait, 3:4 ratio (e.g. 600×800 px, up to 900×1200 px for print), JPG or
+            PNG, head centered on a plain background.
+          </p>
+          <div className="flex items-center gap-2 mt-1">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handlePhotoUpload}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => photoInputRef.current?.click()}
+              className="border-black rounded-none font-mono text-xs uppercase"
+            >
+              <Upload className="w-3 h-3" />
+              {profilePhoto ? 'Replace Photo' : 'Upload Photo'}
+            </Button>
+            {profilePhoto && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRemovePhoto}
+                className="border-black rounded-none font-mono text-xs uppercase text-red-600 border-red-600 hover:bg-red-50"
+              >
+                <X className="w-3 h-3" />
+                Remove
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <SwissGrid
+        tableSlot={
+          tailoredResumes.length > 0 ? (
+            <>
+              {/* Search + Filters + Export */}
+              <div className="border-b border-black px-4 py-2 flex flex-col md:flex-row md:items-center md:justify-between gap-2 bg-canvas">
+                <div className="relative flex-1 max-w-[400px]">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-steel-grey pointer-events-none" />
+                  <input
+                    type="search"
+                    placeholder="Search role, company, or filename…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full h-10 border border-black rounded-none pl-9 pr-3 font-mono text-xs bg-transparent focus:outline-none focus:border-blue-700"
+                  />
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <select
+                    value={companyFilter}
+                    onChange={(e) => setCompanyFilter(e.target.value)}
+                    className="h-10 w-fit border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+                  >
+                    <option value="__all__">All companies</option>
+                    {companyOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as ApplicationStatus | '__all__')
+                    }
+                    className="h-10 w-fit border border-black rounded-none px-3 font-mono text-xs uppercase bg-transparent focus:outline-none focus:border-blue-700"
+                  >
+                    <option value="__all__">All statuses</option>
+                    <option value="not_applied">Not applied</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="applied">Applied</option>
+                    <option value="accepted">Accepted</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                  <Button
+                    variant={backupPending ? 'destructive' : 'success'}
+                    onClick={handleExportAll}
+                    disabled={isExporting}
+                    className="h-10 rounded-none font-mono text-xs uppercase"
+                  >
+                    {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                    {isExporting ? 'Exporting…' : backupPending ? 'Backup Pending' : 'Export All'}
+                  </Button>
+                </div>
+              </div>
+
+              {/* Applications Table */}
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr className="border-b border-black bg-canvas">
+                    <th className="w-14 px-4 py-3" />
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-left">Role</th>
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-left">Status</th>
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-left hidden md:table-cell">
+                      Processing
+                    </th>
+                    <th className="font-mono text-xs uppercase px-4 py-3 text-right hidden lg:table-cell whitespace-nowrap">
+                      Last Edited
+                    </th>
+                    <th className="w-10 px-2 py-3" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredResumes.map((resume) => {
+                    const composedTitle =
+                      resume.targetJobTitle && resume.targetCompany
+                        ? `${resume.targetJobTitle} @ ${resume.targetCompany}`
+                        : resume.targetJobTitle || resume.targetCompany || null;
+                    const title =
+                      composedTitle ||
+                      resume.title ||
+                      resume.jobSnippet ||
+                      resume.filename ||
+                      t('dashboard.tailoredResume');
+                    const color = cardPalette[hashTitle(title) % cardPalette.length];
+                    const monogram = getMonogram(title);
+                    const status: ApplicationStatus = resume.application_status ?? 'not_applied';
+                    const statusColorClass =
+                      status === 'applied'
+                        ? 'border-green-700 text-green-700'
+                        : status === 'accepted'
+                          ? 'border-emerald-600 text-emerald-600'
+                          : status === 'in_progress'
+                            ? 'border-blue-700 text-blue-700'
+                            : status === 'rejected'
+                              ? 'border-red-600 text-red-600'
+                              : 'border-steel-grey text-steel-grey';
+                    const isMenuOpen = openMenuId === resume.resume_id;
+                    const isCloning = cloningResumeId === resume.resume_id;
+                    return (
+                      <tr
+                        key={resume.resume_id}
+                        className="border-b border-black cursor-pointer hover:bg-blue-50 group"
+                        onClick={() => router.push(`/resumes/${resume.resume_id}`)}
+                      >
+                        <td className="px-4 py-3">
+                          <div
+                            className="w-10 h-10 border-2 border-black flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: color.bg, color: color.fg }}
+                          >
+                            <span className="font-mono font-bold text-xs">{monogram}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-serif font-bold text-sm leading-tight">{title}</p>
+                          {status === 'applied' && resume.applied_at && (
+                            <p className="font-mono text-[10px] italic text-green-700 mt-0.5">
+                              Applied on {formatAppliedAt(resume.applied_at)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <select
+                            value={status}
+                            onChange={(e) =>
+                              handleStatusChange(
+                                resume.resume_id,
+                                e.target.value as ApplicationStatus
+                              )
+                            }
+                            className={`border-2 rounded-none px-2 py-1 font-mono text-xs uppercase bg-white focus:outline-none ${statusColorClass}`}
+                          >
+                            <option value="not_applied">Not applied</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="applied">Applied</option>
+                            <option value="accepted">Accepted</option>
+                            <option value="rejected">Rejected</option>
+                          </select>
+                        </td>
+                        <td className="px-4 py-3 hidden md:table-cell">
+                          <span className="font-mono text-xs uppercase text-steel-grey">
+                            {resume.processing_status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right hidden lg:table-cell whitespace-nowrap">
+                          <span className="font-mono text-xs uppercase text-steel-grey">
+                            {formatDate(resume.updated_at || resume.created_at)}
+                          </span>
+                        </td>
+                        {/* Actions kebab menu */}
+                        <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
+                          <div className="relative">
+                            <button
+                              id={`menu-btn-${resume.resume_id}`}
+                              className="w-8 h-8 flex items-center justify-center rounded-none border border-transparent hover:border-black hover:bg-black hover:text-white transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
+                              onClick={() =>
+                                setOpenMenuId((prev) =>
+                                  prev === resume.resume_id ? null : resume.resume_id
+                                )
+                              }
+                              aria-label="More actions"
+                              aria-haspopup="true"
+                              aria-expanded={isMenuOpen}
+                            >
+                              {isCloning ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <MoreHorizontal className="w-4 h-4" />
+                              )}
+                            </button>
+                            {isMenuOpen && (
+                              <div
+                                className="absolute right-0 top-full mt-1 w-36 bg-white border-2 border-black shadow-sw-default z-50"
+                                role="menu"
+                              >
+                                <button
+                                  className="w-full flex items-center gap-2 px-3 py-2 font-mono text-xs uppercase hover:bg-blue-50 text-left"
+                                  role="menuitem"
+                                  onClick={() => handleCloneResume(resume.resume_id)}
+                                  disabled={isCloning}
+                                >
+                                  <Copy className="w-3 h-3 shrink-0" />
+                                  Clone
+                                </button>
+                                <button
+                                  className="w-full flex items-center gap-2 px-3 py-2 font-mono text-xs uppercase hover:bg-red-50 text-red-600 text-left"
+                                  role="menuitem"
+                                  onClick={() => handleDeleteRowRequest(resume.resume_id)}
+                                >
+                                  <Trash2 className="w-3 h-3 shrink-0" />
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filtersActive && filteredResumes.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="px-4 py-8 text-center font-mono text-sm uppercase text-steel-grey"
+                      >
+                        No resumes match the current filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </>
+          ) : undefined
+        }
+      >
         {/* 1. Master Resume Logic */}
         {!masterResumeId ? (
           // LLM Not Configured or Upload State
           !isLlmConfigured && !statusLoading ? (
             <Link href="/settings" className="block h-full">
-              <Card
-                variant="interactive"
-                className="aspect-square h-full border-dashed border-warning bg-amber-50"
-              >
+              <Card variant="interactive" className="h-44 border-dashed border-warning bg-amber-50">
                 <div className="flex-1 flex flex-col justify-between">
                   <div className="w-14 h-14 border-2 border-warning bg-white flex items-center justify-center mb-4">
                     <AlertTriangle className="w-7 h-7 text-warning" />
@@ -414,11 +940,11 @@ export default function DashboardPage() {
           // Master Resume Exists
           <Card
             variant="interactive"
-            className="aspect-square h-full"
+            className="h-44"
             onClick={() => router.push(`/resumes/${masterResumeId}`)}
           >
             <div className="flex-1 flex flex-col h-full">
-              <div className="flex justify-between items-start mb-6">
+              <div className="flex justify-between items-start mb-3">
                 <div className="w-16 h-16 border-2 border-black bg-blue-700 text-white flex items-center justify-center">
                   <span className="font-mono font-bold text-lg">M</span>
                 </div>
@@ -457,7 +983,7 @@ export default function DashboardPage() {
                   {t('dashboard.statusLine', { status: getStatusDisplay().text })}
                 </div>
                 {(processingStatus === 'failed' || processingStatus === 'processing') && (
-                  <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
                     <Button
                       variant="outline"
                       size="sm"
@@ -484,52 +1010,13 @@ export default function DashboardPage() {
           </Card>
         )}
 
-        {/* 2. Tailored Resumes */}
-        {tailoredResumes.map((resume) => {
-          const title =
-            resume.title || resume.jobSnippet || resume.filename || t('dashboard.tailoredResume');
-          const color = cardPalette[hashTitle(title) % cardPalette.length];
-          return (
-            <Card
-              key={resume.resume_id}
-              variant="interactive"
-              className="aspect-square h-full bg-canvas"
-              onClick={() => router.push(`/resumes/${resume.resume_id}`)}
-            >
-              <div className="flex-1 flex flex-col">
-                <div className="flex justify-between items-start mb-6">
-                  <div
-                    className="w-12 h-12 border-2 border-black flex items-center justify-center"
-                    style={{ backgroundColor: color.bg, color: color.fg }}
-                  >
-                    <span className="font-mono font-bold">{getMonogram(title)}</span>
-                  </div>
-                  <span className="font-mono text-xs text-steel-grey uppercase">
-                    {resume.processing_status}
-                  </span>
-                </div>
-                <CardTitle className="text-lg">
-                  <span className="block font-serif text-base font-bold leading-tight mb-1 w-full line-clamp-2">
-                    {title}
-                  </span>
-                </CardTitle>
-                <CardDescription className="mt-auto pt-4 uppercase">
-                  {t('dashboard.edited', {
-                    date: formatDate(resume.updated_at || resume.created_at),
-                  })}{' '}
-                </CardDescription>
-              </div>
-            </Card>
-          );
-        })}
-
-        {/* 3. Create Tailored Resume */}
-        <Card className="aspect-square h-full" variant="default">
+        {/* 2. Create Tailored Resume */}
+        <Card className="h-44" variant="default">
           <div className="flex-1 flex flex-col items-center justify-center text-center h-full">
             <Button
               onClick={() => router.push('/tailor')}
               disabled={!isTailorEnabled}
-              className="w-20 h-20 bg-blue-700 text-white border-2 border-black shadow-sw-default hover:bg-blue-800 hover:translate-y-[2px] hover:translate-x-[2px] hover:shadow-none transition-all rounded-none"
+              className="w-14 h-14 bg-blue-700 text-white border-2 border-black shadow-sw-default hover:bg-blue-800 hover:translate-y-[2px] hover:translate-x-[2px] hover:shadow-none transition-all rounded-none"
             >
               <Plus className="w-8 h-8" />
             </Button>
@@ -539,25 +1026,6 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        {/* 4. Fillers */}
-        {Array.from({ length: fillerCount }).map((_, index) => (
-          <Card
-            key={`filler-${index}`}
-            variant="ghost"
-            noPadding
-            className="hidden md:block bg-canvas aspect-square h-full opacity-50 pointer-events-none"
-          />
-        ))}
-
-        {Array.from({ length: extraFillerCount }).map((_, index) => (
-          <Card
-            key={`extra-filler-${index}`}
-            variant="ghost"
-            noPadding
-            className={`hidden md:block ${fillerPalette[index % fillerPalette.length]} aspect-square h-full opacity-70 pointer-events-none`}
-          />
-        ))}
-
         <ConfirmDialog
           open={showDeleteDialog}
           onOpenChange={setShowDeleteDialog}
@@ -566,6 +1034,21 @@ export default function DashboardPage() {
           confirmLabel={t('dashboard.deleteAndReupload')}
           cancelLabel={t('confirmations.keepResumeCancelLabel')}
           onConfirm={confirmDeleteAndReupload}
+          variant="danger"
+        />
+
+        {/* Row-level delete confirmation */}
+        <ConfirmDialog
+          open={showDeleteRowDialog}
+          onOpenChange={(open) => {
+            setShowDeleteRowDialog(open);
+            if (!open) setResumeToDelete(null);
+          }}
+          title="Delete resume?"
+          description="This will permanently delete this resume and cannot be undone."
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          onConfirm={confirmDeleteRow}
           variant="danger"
         />
       </SwissGrid>

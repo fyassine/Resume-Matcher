@@ -275,7 +275,10 @@
       "stats": {
         "keywordsExtracted": "{count} palabras clave extraídas",
         "matchesFound": "{count} coincidencias encontradas",
-        "matchRateLabel": "Tasa de coincidencia:"
+        "matchRateLabel": "Tasa de coincidencia:",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {
@@ -348,6 +351,20 @@
           "github": "github.com/usuario/proyecto",
           "website": "https://demo-proyecto.com",
           "description": "Detalle del proyecto..."
+        }
+      },
+      "hobbies": {
+        "addHobby": "Agregar pasatiempo",
+        "addFirstHobby": "Agregar primer pasatiempo",
+        "fields": {
+          "name": "Nombre del pasatiempo",
+          "where": "Dónde"
+        },
+        "placeholders": {
+          "name": "Fotografía",
+          "where": "Club / Ciudad / Organización",
+          "years": "Ene 2020 - Actualidad",
+          "description": "Qué hiciste o aprendiste..."
         }
       }
     },
@@ -786,6 +803,7 @@
       "projects": "Proyectos",
       "skills": "Habilidades y Premios",
       "skillsOnly": "Habilidades",
+      "hobbies": "Pasatiempos",
       "certifications": "Formación y Certificaciones",
       "languages": "Idiomas",
       "awards": "Premios",

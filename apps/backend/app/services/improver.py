@@ -80,6 +80,7 @@ _PATH_SEGMENT_RE = re.compile(r"([a-zA-Z_]+)(?:\[(\d+)\])?")
 _ALLOWED_PATH_PATTERNS = [
     re.compile(r"^summary$"),
     re.compile(r"^workExperience\[\d+\]\.description(\[\d+\])?$"),
+    re.compile(r"^research\[\d+\]\.description(\[\d+\])?$"),
     re.compile(r"^personalProjects\[\d+\]\.description(\[\d+\])?$"),
     # Education description is a single string (Education.description: str | None),
     # so only the scalar path is allowed — not a [j]-indexed bullet form.
@@ -413,7 +414,7 @@ def apply_diffs(
 def _count_description_words(data: dict[str, Any]) -> int:
     """Count total words in all description and summary fields."""
     total = 0
-    for key in ("workExperience", "personalProjects"):
+    for key in ("workExperience", "research", "personalProjects"):
         for entry in data.get(key, []):
             if isinstance(entry, dict):
                 desc = entry.get("description", [])
@@ -448,6 +449,7 @@ def verify_diff_result(
     # Check 2: Section counts preserved
     for key, label in [
         ("workExperience", "work experience"),
+        ("research", "research"),
         ("education", "education"),
         ("personalProjects", "project"),
     ]:
@@ -461,6 +463,7 @@ def verify_diff_result(
     # Check 3: Identity fields unchanged
     for key, id_fields in [
         ("workExperience", ["company", "title"]),
+        ("research", ["company", "title"]),
         ("education", ["institution", "degree"]),
     ]:
         orig_entries = original.get(key, [])
@@ -629,7 +632,7 @@ MONTH_PATTERN = re.compile(
 
 def _has_month_in_dates(data: dict[str, Any]) -> bool:
     """Check whether any years field in the structured data includes a month."""
-    for section_key in ("workExperience", "education", "personalProjects"):
+    for section_key in ("workExperience", "research", "education", "personalProjects"):
         entries = data.get(section_key, [])
         if not isinstance(entries, list):
             continue
@@ -1309,6 +1312,53 @@ def calculate_resume_diff(
             confidences=confidences,
         )
 
+    # 3a2. Compare research descriptions
+    original_research = original.get("research", [])
+    improved_research = improved.get("research", [])
+    for idx in range(max(len(original_research), len(improved_research))):
+        original_entry = original_research[idx] if idx < len(original_research) else None
+        improved_entry = improved_research[idx] if idx < len(improved_research) else None
+        if not original_entry and not improved_entry:
+            continue
+        _append_list_changes(
+            changes,
+            field_path=f"research[{idx}].description",
+            field_type="description",
+            original_items=_extract_description_list(original_entry),
+            improved_items=_extract_description_list(improved_entry),
+            confidences=confidences,
+        )
+
+    # 3b. Compare personal project descriptions
+    original_projects = original.get("personalProjects", [])
+    improved_projects = improved.get("personalProjects", [])
+    for idx in range(max(len(original_projects), len(improved_projects))):
+        original_entry = original_projects[idx] if idx < len(original_projects) else None
+        improved_entry = improved_projects[idx] if idx < len(improved_projects) else None
+        _append_list_changes(
+            changes,
+            field_path=f"personalProjects[{idx}].description",
+            field_type="description",
+            original_items=_extract_description_list(original_entry),
+            improved_items=_extract_description_list(improved_entry),
+            confidences=confidences,
+        )
+
+    # 3c. Compare education descriptions
+    original_education = original.get("education", [])
+    improved_education = improved.get("education", [])
+    for idx in range(max(len(original_education), len(improved_education))):
+        original_entry = original_education[idx] if idx < len(original_education) else None
+        improved_entry = improved_education[idx] if idx < len(improved_education) else None
+        _append_list_changes(
+            changes,
+            field_path=f"education[{idx}].description",
+            field_type="description",
+            original_items=_extract_description_list(original_entry),
+            improved_items=_extract_description_list(improved_entry),
+            confidences=confidences,
+        )
+
     # 4. Compare certifications (order changes are intentionally ignored)
     orig_certs = _build_string_index(
         original.get("additional", {}).get("certificationsTraining", []),
@@ -1436,6 +1486,15 @@ def calculate_resume_diff(
     )
     _append_entry_changes(
         changes,
+        "research",
+        "research",
+        original.get("research", []),
+        improved.get("research", []),
+        _format_experience_entry,
+        {"description"},
+    )
+    _append_entry_changes(
+        changes,
         "education",
         "education",
         original.get("education", []),
@@ -1450,6 +1509,7 @@ def calculate_resume_diff(
         original.get("personalProjects", []),
         improved.get("personalProjects", []),
         _format_project_entry,
+        {"description"},
     )
 
     # 6. Build summary

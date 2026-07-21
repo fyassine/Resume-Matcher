@@ -36,7 +36,15 @@ export const ResumeVivid: React.FC<ResumeVividProps> = ({
   sectionHeadings,
   fallbackLabels,
 }) => {
-  const { personalInfo, summary, workExperience, education, personalProjects, additional } = data;
+  const {
+    personalInfo,
+    summary,
+    workExperience,
+    research,
+    education,
+    personalProjects,
+    additional,
+  } = data;
 
   const clean = (items?: string[]) =>
     (items ?? []).filter((item): item is string => typeof item === 'string' && item.trim() !== '');
@@ -52,6 +60,7 @@ export const ResumeVivid: React.FC<ResumeVividProps> = ({
   const headingFallbacks: ResumeSectionHeadings = {
     summary: sectionHeadings?.summary ?? 'Summary',
     experience: sectionHeadings?.experience ?? 'Experience',
+    research: sectionHeadings?.research ?? 'Research',
     education: sectionHeadings?.education ?? 'Education',
     projects: sectionHeadings?.projects ?? 'Projects',
     certifications: sectionHeadings?.certifications ?? 'Training & Certifications',
@@ -192,6 +201,37 @@ export const ResumeVivid: React.FC<ResumeVividProps> = ({
               </h3>
               <div className={baseStyles['resume-items']}>
                 {workExperience.map((exp) => (
+                  <div key={exp.id} className={baseStyles['resume-item']}>
+                    <div
+                      className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}
+                    >
+                      <span>
+                        <span className={styles.entryCompany}>{exp.company}</span>
+                        {exp.title && (
+                          <>
+                            <span className={styles.entrySep}>|</span>
+                            <span className={styles.entryRole}>{exp.title}</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    <div className={`${baseStyles['resume-row-tight']} ${styles.entryMeta}`}>
+                      {[formatDateRange(exp.years), exp.location].filter(Boolean).join(' | ')}
+                    </div>
+                    {renderArrowBullets(exp.description)}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {isSectionVisible('research') && research && research.length > 0 && (
+            <div className={baseStyles['resume-section']}>
+              <h3 className={styles.sectionTitle}>
+                {getSectionDisplayName('research', headingFallbacks.research)}
+              </h3>
+              <div className={baseStyles['resume-items']}>
+                {research.map((exp) => (
                   <div key={exp.id} className={baseStyles['resume-item']}>
                     <div
                       className={`flex justify-between items-baseline ${baseStyles['resume-row-tight']}`}

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Editor } from '@tiptap/react';
+import { Editor, useEditorState } from '@tiptap/react';
 import { Bold, Italic, Underline, Link } from 'lucide-react';
 import { Button } from './button';
 import { cn } from '@/lib/utils';
@@ -18,33 +18,46 @@ interface RichTextToolbarProps {
  * Active states shown with Hyper Blue background.
  */
 export const RichTextToolbar: React.FC<RichTextToolbarProps> = ({ editor, onLinkClick }) => {
+  // useEditorState subscribes to editor state changes so the toolbar
+  // re-renders whenever the cursor moves or marks change, keeping
+  // bold/italic/underline/link active states in sync.
+  const editorState = useEditorState({
+    editor,
+    selector: (ctx) => ({
+      isBold: ctx.editor.isActive('bold'),
+      isItalic: ctx.editor.isActive('italic'),
+      isUnderline: ctx.editor.isActive('underline'),
+      isLink: ctx.editor.isActive('link'),
+    }),
+  });
+
   const tools = [
     {
       icon: Bold,
       label: 'Bold',
       action: () => editor.chain().focus().toggleBold().run(),
-      isActive: editor.isActive('bold'),
+      isActive: editorState?.isBold ?? false,
       shortcut: 'Ctrl+B',
     },
     {
       icon: Italic,
       label: 'Italic',
       action: () => editor.chain().focus().toggleItalic().run(),
-      isActive: editor.isActive('italic'),
+      isActive: editorState?.isItalic ?? false,
       shortcut: 'Ctrl+I',
     },
     {
       icon: Underline,
       label: 'Underline',
       action: () => editor.chain().focus().toggleUnderline().run(),
-      isActive: editor.isActive('underline'),
+      isActive: editorState?.isUnderline ?? false,
       shortcut: 'Ctrl+U',
     },
     {
       icon: Link,
       label: 'Link',
       action: onLinkClick,
-      isActive: editor.isActive('link'),
+      isActive: editorState?.isLink ?? false,
       shortcut: 'Ctrl+K',
     },
   ];

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  ResumeData,
-  SectionMeta,
-} from '@/components/dashboard/resume-component';
+import type { ResumeData, SectionMeta } from '@/components/dashboard/resume-component';
 import {
   DEFAULT_SECTION_META,
   createCustomSection,
@@ -34,9 +31,21 @@ function resume(sectionMeta?: SectionMeta[]): ResumeData {
 }
 
 describe('getSectionMeta', () => {
-  it('returns the resume sectionMeta when present', () => {
-    const sm = [meta({ id: 'a' })];
+  it('returns the resume sectionMeta unchanged when it already covers every default section', () => {
+    const sm = [...DEFAULT_SECTION_META.map((s, i) => ({ ...s, id: `${s.id}`, order: i }))].map(
+      (s) => meta({ ...s })
+    );
     expect(getSectionMeta(resume(sm))).toBe(sm);
+  });
+
+  it('backfills any default sections missing from an older saved resume', () => {
+    const sm = [meta({ id: 'a', order: 0 })];
+    const result = getSectionMeta(resume(sm));
+    expect(result[0]).toBe(sm[0]);
+    // Every default section id not present in the saved meta gets appended.
+    for (const def of DEFAULT_SECTION_META) {
+      expect(result.some((s) => s.id === def.id)).toBe(true);
+    }
   });
 
   it('falls back to DEFAULT_SECTION_META when missing or empty', () => {
@@ -51,6 +60,7 @@ describe('getSortedSections', () => {
       meta({ id: 'c', order: 2, isVisible: true }),
       meta({ id: 'a', order: 0, isVisible: true }),
       meta({ id: 'hidden', order: 1, isVisible: false }),
+      ...DEFAULT_SECTION_META.map((s, i) => meta({ ...s, order: 100 + i, isVisible: false })),
     ];
     expect(getSortedSections(resume(sm)).map((s) => s.id)).toEqual(['a', 'c']);
   });
@@ -61,8 +71,11 @@ describe('getAllSections', () => {
     const sm = [
       meta({ id: 'b', order: 1, isVisible: false }),
       meta({ id: 'a', order: 0, isVisible: true }),
+      ...DEFAULT_SECTION_META.map((s, i) => meta({ ...s, order: 100 + i, isVisible: false })),
     ];
-    expect(getAllSections(resume(sm)).map((s) => s.id)).toEqual(['a', 'b']);
+    const ids = getAllSections(resume(sm)).map((s) => s.id);
+    expect(ids.slice(0, 2)).toEqual(['a', 'b']);
+    expect(ids).toHaveLength(2 + DEFAULT_SECTION_META.length);
   });
 });
 
@@ -95,17 +108,26 @@ describe('localizeDefaultSectionMeta', () => {
   const t = (key: string) => `t:${key}`;
 
   it('localizes a default section whose name is still the English default', () => {
-    const out = localizeDefaultSectionMeta([meta({ id: 'summary', displayName: 'Summary', isDefault: true })], t);
+    const out = localizeDefaultSectionMeta(
+      [meta({ id: 'summary', displayName: 'Summary', isDefault: true })],
+      t
+    );
     expect(out[0].displayName).toBe('t:resume.sections.summary');
   });
 
   it('leaves a renamed default section untouched', () => {
-    const out = localizeDefaultSectionMeta([meta({ id: 'summary', displayName: 'My Story', isDefault: true })], t);
+    const out = localizeDefaultSectionMeta(
+      [meta({ id: 'summary', displayName: 'My Story', isDefault: true })],
+      t
+    );
     expect(out[0].displayName).toBe('My Story');
   });
 
   it('leaves non-default (custom) sections untouched', () => {
-    const out = localizeDefaultSectionMeta([meta({ id: 'custom_1', displayName: 'Summary', isDefault: false })], t);
+    const out = localizeDefaultSectionMeta(
+      [meta({ id: 'custom_1', displayName: 'Summary', isDefault: false })],
+      t
+    );
     expect(out[0].displayName).toBe('Summary');
   });
 });

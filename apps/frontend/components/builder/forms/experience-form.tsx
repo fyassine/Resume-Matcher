@@ -5,7 +5,6 @@ import dynamic from 'next/dynamic';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-
 // Lazy-load TipTap-based editor — keeps it out of the initial bundle.
 // Loads only when an experience entry is actually being edited.
 const RichTextEditor = dynamic(
@@ -18,7 +17,7 @@ const RichTextEditor = dynamic(
   }
 );
 import { Experience } from '@/components/dashboard/resume-component';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Github, Globe } from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 import {
   DndContext,
@@ -79,6 +78,8 @@ export const ExperienceForm: React.FC<ExperienceFormProps> = ({ data, onChange }
         company: '',
         location: '',
         years: '',
+        github: '',
+        website: '',
         description: [''],
       },
     ]);
@@ -226,6 +227,31 @@ export const ExperienceForm: React.FC<ExperienceFormProps> = ({ data, onChange }
                           value={item.years || ''}
                           onChange={(e) => handleChange(item.id, 'years', e.target.value)}
                           placeholder={t('builder.forms.experience.placeholders.years')}
+                          className="rounded-none border-black bg-white"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
+                          <Github className="w-3 h-3 inline mr-1" />
+                          GitHub <span className="text-steel-grey">({t('common.optional')})</span>
+                        </Label>
+                        <Input
+                          value={item.github || ''}
+                          onChange={(e) => handleChange(item.id, 'github', e.target.value)}
+                          placeholder={t('builder.forms.projects.placeholders.github')}
+                          className="rounded-none border-black bg-white"
+                        />
+                      </div>
+                      <div className="space-y-2 md:col-span-2">
+                        <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
+                          <Globe className="w-3 h-3 inline mr-1" />
+                          {t('builder.forms.projects.fields.website')}{' '}
+                          <span className="text-steel-grey">({t('common.optional')})</span>
+                        </Label>
+                        <Input
+                          value={item.website || ''}
+                          onChange={(e) => handleChange(item.id, 'website', e.target.value)}
+                          placeholder={t('builder.forms.projects.placeholders.website')}
                           className="rounded-none border-black bg-white"
                         />
                       </div>

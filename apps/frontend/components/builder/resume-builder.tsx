@@ -12,6 +12,8 @@ import { CoverLetterPreview } from './cover-letter-preview';
 import { OutreachPreview } from './outreach-preview';
 import { GeneratePrompt } from './generate-prompt';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
 import { RetroTabs } from '@/components/ui/retro-tabs';
 import { ConfirmDialog, type ConfirmDialogProps } from '@/components/ui/confirm-dialog';
 import {
@@ -26,7 +28,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useResumePreview } from '@/components/common/resume_previewer_context';
-import { PaginatedPreview } from '@/components/preview';
+import { ServerRenderedPreview } from '@/components/preview';
 import {
   downloadResumePdf,
   downloadCoverLetterPdf,
@@ -39,28 +41,52 @@ import {
   generateCoverLetter,
   generateOutreachMessage,
   fetchJobDescription,
+  type JobKeywordsResponse,
 } from '@/lib/api/resume';
 import { JDComparisonView } from './jd-comparison-view';
+import { ChecklistPanel } from './checklist-panel';
 import { RegenerateWizard } from './regenerate-wizard';
 import { useRegenerateWizard } from '@/hooks/use-regenerate-wizard';
+import { TailorDiffPanel, type TailorDiffEntry } from './tailor-diff-panel';
 import { useTranslations } from '@/lib/i18n';
 import { type TemplateSettings, DEFAULT_TEMPLATE_SETTINGS } from '@/lib/types/template-settings';
-import { withLocalizedDefaultSections } from '@/lib/utils/section-helpers';
 import { useLanguage } from '@/lib/context/language-context';
 import { buildResumeFilename, downloadBlobAsFile, openUrlInNewTab } from '@/lib/utils/download';
 import type { RegenerateItemInput } from '@/lib/api/enrichment';
+import {
+  LEGACY_RESUME_DRAFT_KEY,
+  checklistKey,
+  coverLetterDraftKey,
+  outreachDraftKey,
+  remarksKey,
+  resumeDraftKey,
+  tailorDiffKey,
+} from '@/lib/builder/storage-keys';
 
-type TabId = 'resume' | 'cover-letter' | 'outreach' | 'jd-match';
+type TabId =
+  | 'checklist'
+  | 'resume'
+  | 'cover-letter'
+  | 'outreach'
+  | 'jd-match'
+  | 'remarks'
+  | 'tailor';
 
-const STORAGE_KEY = 'resume_builder_draft';
+// Returns the per-resume draft key when we have a resumeId, otherwise falls
+// back to the legacy global key so the "no resumeId yet" flow (e.g. dashboard
+// preview before save) still works.
+const draftKeyFor = (resumeId: string | null): string =>
+  resumeId ? resumeDraftKey(resumeId) : LEGACY_RESUME_DRAFT_KEY;
+
 const SETTINGS_STORAGE_KEY = 'resume_builder_settings';
+const MASTER_SETTINGS_KEY = 'master_resume_settings';
+const USER_DEFAULTS_KEY = 'resume_builder_user_defaults';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 const buildInitialData = (t: Translate): ResumeData => ({
   personalInfo: {
     name: t('builder.personalInfoForm.placeholders.name'),
-    title: t('builder.personalInfoForm.placeholders.title'),
     email: t('builder.personalInfoForm.placeholders.email'),
     phone: t('builder.personalInfoForm.placeholders.phone'),
     location: t('builder.personalInfoForm.placeholders.location'),
@@ -70,6 +96,7 @@ const buildInitialData = (t: Translate): ResumeData => ({
   },
   summary: t('builder.placeholders.summary'),
   workExperience: [],
+  research: [],
   education: [],
   personalProjects: [],
   additional: {
@@ -114,6 +141,8 @@ const ResumeBuilderContent = () => {
   const [, setLoadingState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [templateSettings, setTemplateSettings] =
     useState<TemplateSettings>(DEFAULT_TEMPLATE_SETTINGS);
+  const [lastSavedTemplateSettings, setLastSavedTemplateSettings] =
+    useState<TemplateSettings>(DEFAULT_TEMPLATE_SETTINGS);
   const { improvedData } = useResumePreview();
   const improvedPreview = improvedData?.data?.resume_preview;
   const improvedCoverLetter = improvedData?.data?.cover_letter;
@@ -126,7 +155,7 @@ const ResumeBuilderContent = () => {
     if (resumeId || hasUnsavedChanges || improvedPreview) {
       return;
     }
-    const savedDraft = localStorage.getItem(STORAGE_KEY);
+    const savedDraft = localStorage.getItem(LEGACY_RESUME_DRAFT_KEY);
     if (savedDraft) {
       return;
     }
@@ -134,8 +163,32 @@ const ResumeBuilderContent = () => {
     setLastSavedData(initialData);
   }, [initialData, resumeId, hasUnsavedChanges, improvedPreview]);
 
+  // One-time migration: copy the legacy global draft key into the new
+  // per-resume key the first time we load any resume that has an ID.
+  // This ensures users who had an in-progress draft under the global key
+  // don't lose it after the rollout, while preventing future overwrites
+  // when switching between resumes.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    const perResumeKey = resumeDraftKey(resumeId);
+    if (window.localStorage.getItem(perResumeKey)) return;
+    const legacy = window.localStorage.getItem(LEGACY_RESUME_DRAFT_KEY);
+    if (!legacy) return;
+    try {
+      window.localStorage.setItem(perResumeKey, legacy);
+      window.localStorage.removeItem(LEGACY_RESUME_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+  }, [resumeId]);
+
   // Tab state
-  const [activeTab, setActiveTab] = useState<TabId>('resume');
+  const [activeTab, setActiveTab] = useState<TabId>('checklist');
+
+  // Remarks (client-side only)
+  const [remarks, setRemarks] = useState<string>('');
+  const [remarksEnabled, setRemarksEnabled] = useState<boolean>(false);
+  const [checklistDone, setChecklistDone] = useState(false);
 
   // Cover letter & outreach state
   const [coverLetter, setCoverLetter] = useState('');
@@ -155,6 +208,12 @@ const ResumeBuilderContent = () => {
 
   // JD comparison state
   const [jobDescription, setJobDescription] = useState<string | null>(null);
+  const [jobKeywords, setJobKeywords] = useState<JobKeywordsResponse | null>(null);
+  const [jdMatchRefreshKey, setJdMatchRefreshKey] = useState(0);
+  const [isMasterResume, setIsMasterResume] = useState(false);
+
+  // Tailor diff history — per-resume log persisted in localStorage
+  const [tailorDiffHistory, setTailorDiffHistory] = useState<TailorDiffEntry[]>([]);
 
   // AI Regenerate wizard
   const regenerateWizard = useRegenerateWizard({
@@ -214,6 +273,16 @@ const ResumeBuilderContent = () => {
     }));
   }, [resumeData.workExperience]);
 
+  const researchItemsForRegenerate: RegenerateItemInput[] = useMemo(() => {
+    return (resumeData.research || []).map((item, idx) => ({
+      item_id: `res_${idx}`,
+      item_type: 'research' as const,
+      title: item.title ?? '',
+      subtitle: item.company || undefined,
+      current_content: Array.isArray(item.description) ? item.description : [],
+    }));
+  }, [resumeData.research]);
+
   const projectItemsForRegenerate: RegenerateItemInput[] = useMemo(() => {
     return (resumeData.personalProjects || []).map((proj, idx) => ({
       item_id: `proj_${idx}`,
@@ -237,34 +306,134 @@ const ResumeBuilderContent = () => {
     return null;
   }, [resumeData.additional?.technicalSkills, t]);
 
-  const localizedResumeDataForPreview = useMemo(
-    () => withLocalizedDefaultSections(resumeData, t),
-    [resumeData, t]
-  );
+  const profilePhotoForPreview = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    return localStorage.getItem('profile_photo');
+  }, []);
 
-  // Load template settings from localStorage on mount
+  // Load template settings from localStorage — per-resume key takes priority, global key as fallback
   useEffect(() => {
-    const savedSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (savedSettings) {
+    const perResumeKey = resumeId ? `resume_builder_settings_${resumeId}` : null;
+    const raw =
+      (perResumeKey && localStorage.getItem(perResumeKey)) ??
+      localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
       try {
-        const parsed = JSON.parse(savedSettings);
-        setTemplateSettings({
+        const parsed = JSON.parse(raw);
+        const merged: TemplateSettings = {
           ...DEFAULT_TEMPLATE_SETTINGS,
           ...parsed,
           margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...parsed.margins },
           spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...parsed.spacing },
           fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...parsed.fontSize },
-        });
+          sidebar: {
+            spacing: {
+              ...DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing,
+              ...parsed.sidebar?.spacing,
+            },
+            fontSize: {
+              ...DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize,
+              ...parsed.sidebar?.fontSize,
+            },
+          },
+        };
+        setTemplateSettings(merged);
+        setLastSavedTemplateSettings(merged);
       } catch {
         // Use defaults
       }
     }
-  }, []);
+  }, [resumeId]);
 
-  // Save template settings to localStorage when they change
+  // Increment refresh key each time the JD Match tab becomes active
   useEffect(() => {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(templateSettings));
-  }, [templateSettings]);
+    if (activeTab === 'jd-match') {
+      setJdMatchRefreshKey((k) => k + 1);
+    }
+  }, [activeTab]);
+
+  // Load remarks when resumeId changes
+  useEffect(() => {
+    if (!resumeId) {
+      setRemarks('');
+      setRemarksEnabled(false);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(remarksKey(resumeId));
+      if (raw) {
+        const parsed = JSON.parse(raw) as { enabled?: boolean; text?: string };
+        setRemarks(parsed.text ?? '');
+        setRemarksEnabled(Boolean(parsed.enabled));
+      } else {
+        setRemarks('');
+        setRemarksEnabled(false);
+      }
+    } catch {
+      setRemarks('');
+      setRemarksEnabled(false);
+    }
+  }, [resumeId]);
+
+  // Load cover letter draft (browser refresh / restart recovery).
+  // Runs once per resumeId; if a draft exists, it wins over whatever the
+  // API load below later sets, because the user's local edits are newer
+  // than any persisted backend copy until they explicitly save.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem(coverLetterDraftKey(resumeId));
+    if (stored !== null) {
+      setCoverLetter(stored);
+    }
+  }, [resumeId]);
+
+  // Load tailor diff history from localStorage.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') {
+      setTailorDiffHistory([]);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(tailorDiffKey(resumeId));
+      setTailorDiffHistory(raw ? (JSON.parse(raw) as TailorDiffEntry[]) : []);
+    } catch {
+      setTailorDiffHistory([]);
+    }
+  }, [resumeId]);
+
+  // Persist cover letter draft to localStorage on every change.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(coverLetterDraftKey(resumeId), coverLetter);
+    } catch {
+      // Quota / privacy mode — ignore
+    }
+  }, [resumeId, coverLetter]);
+
+  // Load outreach draft.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem(outreachDraftKey(resumeId));
+    if (stored !== null) {
+      setOutreachMessage(stored);
+    }
+  }, [resumeId]);
+
+  // Persist outreach draft.
+  useEffect(() => {
+    if (!resumeId || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(outreachDraftKey(resumeId), outreachMessage);
+    } catch {
+      // ignore
+    }
+  }, [resumeId, outreachMessage]);
+
+  // Compute remarks accent: red when there's actual content; green otherwise
+  const remarksAccent: 'red' | 'green' =
+    remarksEnabled && remarks.trim().length > 0 ? 'red' : 'green';
+  const checklistAccent: 'green' | undefined = checklistDone ? 'green' : undefined;
 
   // Warn user before leaving with unsaved changes
   useEffect(() => {
@@ -288,6 +457,7 @@ const ResumeBuilderContent = () => {
           const data = await fetchResume(resumeId);
           // Track if this is a tailored resume (has parent_id)
           setIsTailoredResume(Boolean(data.parent_id));
+          setIsMasterResume(Boolean(data.is_master));
           // Store resume title for downloads
           setResumeTitle(data.title ?? null);
           // Load cover letter and outreach message if available
@@ -332,14 +502,15 @@ const ResumeBuilderContent = () => {
         if (improvedOutreach) {
           setOutreachMessage(improvedOutreach);
         }
-        // Persist to localStorage as backup
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(improvedPreview));
+        // Persist to localStorage as backup (per-resume when we have an id)
+        localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(improvedPreview));
         setLoadingState('loaded');
         return;
       }
 
       // Priority 3: Restore from localStorage (browser refresh recovery)
-      const savedDraft = localStorage.getItem(STORAGE_KEY);
+      const draftKey = draftKeyFor(resumeId);
+      const savedDraft = localStorage.getItem(draftKey);
       if (savedDraft) {
         try {
           const parsed = JSON.parse(savedDraft);
@@ -349,7 +520,7 @@ const ResumeBuilderContent = () => {
           setLoadingState('loaded');
           return;
         } catch {
-          localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(draftKey);
         }
       }
 
@@ -370,17 +541,20 @@ const ResumeBuilderContent = () => {
           const data = await fetchJobDescription(resumeId);
           if (!cancelled) {
             setJobDescription(data.content);
+            setJobKeywords(data.job_keywords ?? null);
           }
         } catch (err) {
           // JD might not be available for older resumes
           if (!cancelled) {
             console.warn('Could not fetch job description:', err);
             setJobDescription(null);
+            setJobKeywords(null);
           }
         }
       } else {
         // Clear job description when switching to non-tailored resume
         setJobDescription(null);
+        setJobKeywords(null);
       }
     };
 
@@ -390,15 +564,79 @@ const ResumeBuilderContent = () => {
     };
   }, [isTailoredResume, resumeId]);
 
-  const handleUpdate = useCallback((newData: ResumeData) => {
-    setResumeData(newData);
-    setHasUnsavedChanges(true);
-    // Auto-save draft to localStorage
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(newData));
-  }, []);
+  const handleUpdate = useCallback(
+    (newData: ResumeData) => {
+      setResumeData(newData);
+      setHasUnsavedChanges(true);
+      // Auto-save draft to localStorage (per-resume when we have an id)
+      localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(newData));
+    },
+    [resumeId]
+  );
 
   const handleSettingsChange = useCallback((newSettings: TemplateSettings) => {
     setTemplateSettings(newSettings);
+    setHasUnsavedChanges(true);
+  }, []);
+
+  const handleApplyMasterSettings = useCallback(() => {
+    const stored = localStorage.getItem(MASTER_SETTINGS_KEY);
+    if (!stored) return;
+    try {
+      const parsed = JSON.parse(stored) as Partial<TemplateSettings>;
+      setTemplateSettings({
+        ...DEFAULT_TEMPLATE_SETTINGS,
+        ...parsed,
+        margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...(parsed.margins ?? {}) },
+        spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...(parsed.spacing ?? {}) },
+        fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...(parsed.fontSize ?? {}) },
+      });
+      setHasUnsavedChanges(true);
+    } catch {
+      // ignore corrupt data
+    }
+  }, []);
+
+  // Capture the current template + formatting settings as the user's personal
+  // defaults. Persisted immediately (independent of Save) so Reset can restore them.
+  const handleSetDefaults = useCallback(() => {
+    localStorage.setItem(USER_DEFAULTS_KEY, JSON.stringify(templateSettings));
+    showNotification(t('builder.formatting.defaultsSaved'), 'success');
+  }, [templateSettings, showNotification, t]);
+
+  // Reset to the user's saved personal defaults, falling back to the factory
+  // DEFAULT_TEMPLATE_SETTINGS when none are saved or the stored value is corrupt.
+  const handleResetSettings = useCallback(() => {
+    const stored = typeof window !== 'undefined' ? localStorage.getItem(USER_DEFAULTS_KEY) : null;
+    if (!stored) {
+      setTemplateSettings(DEFAULT_TEMPLATE_SETTINGS);
+      setHasUnsavedChanges(true);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(stored) as Partial<TemplateSettings>;
+      setTemplateSettings({
+        ...DEFAULT_TEMPLATE_SETTINGS,
+        ...parsed,
+        margins: { ...DEFAULT_TEMPLATE_SETTINGS.margins, ...(parsed.margins ?? {}) },
+        spacing: { ...DEFAULT_TEMPLATE_SETTINGS.spacing, ...(parsed.spacing ?? {}) },
+        fontSize: { ...DEFAULT_TEMPLATE_SETTINGS.fontSize, ...(parsed.fontSize ?? {}) },
+        sidebar: {
+          spacing: {
+            ...DEFAULT_TEMPLATE_SETTINGS.sidebar.spacing,
+            ...(parsed.sidebar?.spacing ?? {}),
+          },
+          fontSize: {
+            ...DEFAULT_TEMPLATE_SETTINGS.sidebar.fontSize,
+            ...(parsed.sidebar?.fontSize ?? {}),
+          },
+        },
+      });
+      setHasUnsavedChanges(true);
+    } catch {
+      setTemplateSettings(DEFAULT_TEMPLATE_SETTINGS);
+      setHasUnsavedChanges(true);
+    }
   }, []);
 
   const handleSave = async () => {
@@ -408,12 +646,25 @@ const ResumeBuilderContent = () => {
     }
     try {
       setIsSaving(true);
-      const updated = await updateResume(resumeId, resumeData);
-      const nextData = (updated.processed_resume || resumeData) as ResumeData;
-      setResumeData(nextData);
-      setLastSavedData(nextData);
+      const nextData = await updateResume(resumeId, resumeData);
+      // sectionMeta (column assignments, order, visibility) is frontend-only layout
+      // state that the backend does not persist. Re-apply it from the outgoing data
+      // so column placements are not lost on save.
+      const mergedData: ResumeData = resumeData.sectionMeta
+        ? { ...nextData, sectionMeta: resumeData.sectionMeta }
+        : nextData;
+      setResumeData(mergedData);
+      setLastSavedData(mergedData);
       setHasUnsavedChanges(false);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextData));
+      localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(mergedData));
+      // Persist this resume's template settings so they're restored on the next visit.
+      const settingsKey = `resume_builder_settings_${resumeId}`;
+      localStorage.setItem(settingsKey, JSON.stringify(templateSettings));
+      if (isMasterResume) {
+        localStorage.setItem(MASTER_SETTINGS_KEY, JSON.stringify(templateSettings));
+      }
+      setLastSavedTemplateSettings(templateSettings);
+      localStorage.setItem('backup_pending', 'true');
     } catch (error) {
       console.error('Failed to save resume:', error);
       showNotification(t('builder.alerts.saveFailed'), 'danger');
@@ -424,8 +675,9 @@ const ResumeBuilderContent = () => {
 
   const handleReset = () => {
     setResumeData(lastSavedData);
+    setTemplateSettings(lastSavedTemplateSettings);
     setHasUnsavedChanges(false);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(lastSavedData));
+    localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(lastSavedData));
   };
 
   const getCompanyFromTitle = (title: string | null | undefined): string | null => {
@@ -441,10 +693,26 @@ const ResumeBuilderContent = () => {
     }
     try {
       setIsDownloading(true);
-      const blob = await downloadResumePdf(resumeId, templateSettings, uiLanguage);
-      const company = getCompanyFromTitle(resumeTitle);
+      const profilePhoto =
+        typeof window !== 'undefined' ? localStorage.getItem('profile_photo') : null;
+      const blob = await downloadResumePdf(
+        resumeId,
+        templateSettings,
+        uiLanguage,
+        profilePhoto ?? undefined,
+        resumeData
+      );
       const userName = resumeData.personalInfo?.name?.trim() || null;
-      const filename = buildResumeFilename(userName, company, resumeId, 'resume');
+      const targetCompany =
+        resumeData.personalInfo?.targetCompany?.trim() || getCompanyFromTitle(resumeTitle);
+      const targetJobTitle = resumeData.personalInfo?.targetJobTitle?.trim() || null;
+      const filename = buildResumeFilename(
+        userName,
+        targetCompany,
+        resumeId,
+        'resume',
+        targetJobTitle
+      );
       downloadBlobAsFile(blob, filename);
       showNotification(t('builder.alerts.downloadSuccess'), 'success');
     } catch (error) {
@@ -494,9 +762,17 @@ const ResumeBuilderContent = () => {
     try {
       setIsDownloading(true);
       const blob = await downloadCoverLetterPdf(resumeId, templateSettings.pageSize, uiLanguage);
-      const company = getCompanyFromTitle(resumeTitle);
       const userName = resumeData.personalInfo?.name?.trim() || null;
-      const filename = buildResumeFilename(userName, company, resumeId, 'cover-letter');
+      const targetCompany =
+        resumeData.personalInfo?.targetCompany?.trim() || getCompanyFromTitle(resumeTitle);
+      const targetJobTitle = resumeData.personalInfo?.targetJobTitle?.trim() || null;
+      const filename = buildResumeFilename(
+        userName,
+        targetCompany,
+        resumeId,
+        'cover-letter',
+        targetJobTitle
+      );
       downloadBlobAsFile(blob, filename);
     } catch (error) {
       console.error('Failed to download cover letter:', error);
@@ -607,28 +883,44 @@ const ResumeBuilderContent = () => {
       {/* Main Container */}
       <div className="w-full h-full max-w-[90%] md:max-w-[95%] xl:max-w-[1800px] border border-black bg-background shadow-sw-lg flex flex-col">
         {/* Header Section */}
-        <div className="border-b border-black p-6 md:p-8 bg-background no-print">
+        <div className="border-b border-black bg-background no-print py-3 px-6 md:px-8">
           {/* Top Row: Back button and Actions */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-            <div>
-              <Button
-                variant="link"
-                onClick={() => router.push('/dashboard')}
-                className="mb-2 -ml-1"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                {t('nav.backToDashboard')}
-              </Button>
-              <h1 className="font-serif text-3xl md:text-5xl text-black tracking-tight leading-[0.95] uppercase">
-                {t('nav.builder')}
-              </h1>
-              <div className="mt-3 flex items-center gap-3">
-                <p className="text-sm font-mono text-blue-700 uppercase tracking-wide font-bold">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-4 flex-wrap">
+                <Button
+                  variant="link"
+                  onClick={() => router.push('/dashboard')}
+                  className="-ml-1 h-7 py-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  {t('nav.backToDashboard')}
+                </Button>
+                <h1 className="font-serif text-xl md:text-2xl text-black tracking-tight uppercase leading-none">
+                  {t('nav.builder')}
+                </h1>
+                {(resumeData.personalInfo?.targetJobTitle ||
+                  resumeData.personalInfo?.targetCompany) && (
+                  <span className="text-xs font-mono text-steel-grey uppercase tracking-wider truncate">
+                    <span className="text-black font-bold">
+                      {resumeData.personalInfo?.targetJobTitle || '—'}
+                    </span>
+                    {resumeData.personalInfo?.targetCompany && (
+                      <>
+                        {' @ '}
+                        <span className="text-black font-bold">
+                          {resumeData.personalInfo.targetCompany}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                )}
+                <span className="text-xs font-mono text-blue-700 uppercase tracking-wide font-bold">
                   {'// '}
                   {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
-                </p>
+                </span>
                 {hasUnsavedChanges && (
-                  <span className="flex items-center gap-1 text-xs font-mono text-amber-600 bg-amber-50 px-2 py-1 border border-amber-200">
+                  <span className="flex items-center gap-1 text-xs font-mono text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-950 px-2 py-1 border border-amber-200 dark:border-amber-800">
                     <AlertTriangle className="w-3 h-3" />
                     {t('builder.unsavedDraft')}
                   </span>
@@ -636,7 +928,7 @@ const ResumeBuilderContent = () => {
               </div>
             </div>
 
-            <div className="flex gap-3 mt-4 md:mt-0">
+            <div className="flex gap-3 items-center mt-2 md:mt-0">
               {/* Resume tab actions */}
               {activeTab === 'resume' && (
                 <>
@@ -743,20 +1035,45 @@ const ResumeBuilderContent = () => {
           <div className="bg-background p-6 md:p-8 overflow-y-auto no-print">
             <div className="max-w-3xl mx-auto space-y-6">
               <div className="flex items-center gap-2 border-b-2 border-black pb-2">
-                <div className="w-3 h-3 bg-blue-700"></div>
+                <div
+                  className={`w-3 h-3 ${
+                    activeTab === 'remarks'
+                      ? remarksAccent === 'red'
+                        ? 'bg-red-600'
+                        : 'bg-green-700'
+                      : activeTab === 'tailor'
+                        ? 'bg-blue-700'
+                        : 'bg-blue-700'
+                  }`}
+                />
                 <h2 className="font-mono text-lg font-bold uppercase tracking-wider">
+                  {activeTab === 'checklist' && 'Checklist Guidance'}
                   {activeTab === 'resume' && t('builder.leftPanel.editorPanel')}
                   {activeTab === 'cover-letter' && t('builder.leftPanel.coverLetterEditor')}
                   {activeTab === 'outreach' && t('builder.leftPanel.outreachEditor')}
                   {activeTab === 'jd-match' && t('builder.leftPanel.jdMatchAnalysis')}
+                  {activeTab === 'remarks' && 'Remarks Editor'}
+                  {activeTab === 'tailor' && 'Tailor History'}
                 </h2>
               </div>
 
               {/* Resume Editor */}
               {activeTab === 'resume' && (
                 <>
-                  <FormattingControls settings={templateSettings} onChange={handleSettingsChange} />
-                  <ResumeForm resumeData={resumeData} onUpdate={handleUpdate} />
+                  <FormattingControls
+                    settings={templateSettings}
+                    onChange={handleSettingsChange}
+                    isMasterResume={isMasterResume}
+                    onApplyMasterSettings={handleApplyMasterSettings}
+                    onSetDefaults={handleSetDefaults}
+                    onReset={handleResetSettings}
+                  />
+                  <ResumeForm
+                    resumeData={resumeData}
+                    onUpdate={handleUpdate}
+                    isTailoredResume={isTailoredResume}
+                    template={templateSettings.template}
+                  />
                 </>
               )}
 
@@ -844,15 +1161,155 @@ const ResumeBuilderContent = () => {
                   </div>
                 </div>
               )}
+
+              {/* Checklist info panel */}
+              {activeTab === 'checklist' && (
+                <>
+                  <div className="border-2 border-black bg-white p-4">
+                    <h3 className="font-mono text-sm font-bold uppercase mb-2">How to use</h3>
+                    <p className="text-sm text-ink-soft leading-relaxed">
+                      Work through the checklist in the preview panel step by step. Each step
+                      focuses on a single aspect of tailoring your resume. Use the Previous and Next
+                      buttons to move between steps, and mark each step complete once you&apos;ve
+                      addressed its points.
+                    </p>
+                  </div>
+                  <div className="border-2 border-red-600 bg-white p-4">
+                    <div className="flex items-start gap-2 mb-2">
+                      <h3 className="font-mono text-sm font-bold uppercase text-red-600">
+                        Research: People, Culture & Outreach
+                      </h3>
+                    </div>
+                    <p className="text-sm text-ink-soft leading-relaxed mb-2">
+                      Before you apply, treat the company like a product you&apos;re about to invest
+                      months — or years — of your life in. The job posting, the company&apos;s
+                      social media presence, and the recruiter&apos;s own profile are three free
+                      intelligence sources most applicants ignore. Reading between the lines here
+                      helps you:
+                    </p>
+                    <ul className="space-y-1">
+                      {[
+                        'Decide if it’s worth applying at all',
+                        'Tailor your application to resonate',
+                        'Get your name in front of the right person before the pile of CVs grows',
+                      ].map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-3">
+                          <span className="font-mono text-xs text-steel-grey mt-0.5 flex-shrink-0">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="font-mono text-sm text-ink-soft leading-relaxed">
+                            {item}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
+              )}
+
+              {/* Remarks editor */}
+              {activeTab === 'remarks' && (
+                <div className="space-y-4">
+                  <div
+                    className={`border-2 bg-white p-4 ${
+                      remarksAccent === 'red' ? 'border-red-600' : 'border-green-700'
+                    }`}
+                  >
+                    <label className="flex items-center gap-3 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={remarksEnabled}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setRemarksEnabled(enabled);
+                          if (resumeId) {
+                            localStorage.setItem(
+                              remarksKey(resumeId),
+                              JSON.stringify({ enabled, text: remarks })
+                            );
+                          }
+                        }}
+                        className={`w-4 h-4 border-2 border-black rounded-none cursor-pointer ${
+                          remarksAccent === 'red' ? 'accent-red-600' : 'accent-green-700'
+                        }`}
+                      />
+                      <span className="font-mono text-sm font-bold uppercase tracking-wider">
+                        Enable Remarks
+                      </span>
+                    </label>
+                    <p className="font-mono text-xs text-steel-grey mt-2">
+                      Private notes saved locally on this device for this resume. Not exported to
+                      the PDF.
+                    </p>
+                  </div>
+                  <div>
+                    <Label
+                      htmlFor="remarks-textarea"
+                      className="font-mono text-xs uppercase tracking-wider text-steel-grey mb-2 block"
+                    >
+                      Your Remarks
+                    </Label>
+                    <Textarea
+                      id="remarks-textarea"
+                      value={remarks}
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setRemarks(text);
+                        if (resumeId) {
+                          localStorage.setItem(
+                            remarksKey(resumeId),
+                            JSON.stringify({ enabled: remarksEnabled, text })
+                          );
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.stopPropagation();
+                      }}
+                      disabled={!remarksEnabled}
+                      placeholder="Add notes about this application — referral contacts, follow-up dates, salary expectations, recruiter conversations..."
+                      rows={12}
+                      className={`rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 bg-transparent resize-y disabled:opacity-50 ${
+                        remarksAccent === 'red'
+                          ? 'border-red-600 focus-visible:border-red-700'
+                          : 'border-green-700 focus-visible:border-green-800'
+                      }`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Tailor history info panel */}
+              {activeTab === 'tailor' && (
+                <div className="space-y-4">
+                  <div className="border-2 border-black bg-white p-4">
+                    <h3 className="font-mono text-sm font-bold uppercase mb-2">About This View</h3>
+                    <p className="text-sm text-ink-soft leading-relaxed">
+                      This tab shows a log of every time this resume was AI-tailored against a job
+                      description. Each session records exactly what changed — skills added or
+                      removed, descriptions modified, and any high-risk edits.
+                    </p>
+                  </div>
+                  {tailorDiffHistory.length > 0 && (
+                    <div className="border-2 border-blue-700 bg-[#EFF6FF] p-4">
+                      <p className="font-mono text-xs text-blue-700 font-bold uppercase tracking-wider">
+                        {tailorDiffHistory.length}{' '}
+                        {tailorDiffHistory.length === 1 ? 'session' : 'sessions'} recorded — latest
+                        shown first in the preview panel
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Right Panel: Preview with Tabs */}
           <div className="bg-secondary overflow-hidden flex flex-col no-print">
-            {/* Tabs Header */}
+            {/* Right Panel: Tabs Header */}
             <div className="px-6 pt-3 shrink-0 bg-secondary">
               <RetroTabs
                 tabs={[
+                  { id: 'checklist', label: 'Checklist', accent: checklistAccent },
                   { id: 'resume', label: t('builder.previewTabs.resume') },
                   {
                     id: 'cover-letter',
@@ -869,6 +1326,12 @@ const ResumeBuilderContent = () => {
                     label: t('builder.previewTabs.jdMatch'),
                     disabled: !jobDescription,
                   },
+                  { id: 'remarks', label: 'Remarks', accent: remarksAccent },
+                  {
+                    id: 'tailor',
+                    label: 'Tailor',
+                    disabled: tailorDiffHistory.length === 0,
+                  },
                 ]}
                 activeTab={activeTab}
                 onTabChange={(id) => setActiveTab(id as TabId)}
@@ -877,11 +1340,28 @@ const ResumeBuilderContent = () => {
 
             {/* Preview Content */}
             <div className="flex-1 overflow-y-auto">
-              {/* Resume Preview */}
-              {activeTab === 'resume' && (
-                <PaginatedPreview
-                  resumeData={localizedResumeDataForPreview}
+              {/* Checklist */}
+              {activeTab === 'checklist' && (
+                <div className="p-6">
+                  <ChecklistPanel
+                    storageKey={resumeId ? checklistKey(resumeId) : undefined}
+                    // When the tailor flow seeded the four pre-tailor research
+                    // steps, jump straight to step 5 in the builder.
+                    startStepResolver={(completed) => (completed.length >= 4 ? 4 : 0)}
+                    onAllComplete={setChecklistDone}
+                  />
+                </div>
+              )}
+
+              {/* Resume Preview — server-rendered (headless Chromium) so it
+                  matches the downloaded PDF exactly in any browser. */}
+              {activeTab === 'resume' && resumeId && (
+                <ServerRenderedPreview
+                  resumeId={resumeId}
+                  resumeData={resumeData}
                   settings={templateSettings}
+                  locale={uiLanguage}
+                  photoUrl={profilePhotoForPreview ?? undefined}
                 />
               )}
 
@@ -921,8 +1401,40 @@ const ResumeBuilderContent = () => {
 
               {/* JD Match Comparison */}
               {activeTab === 'jd-match' && jobDescription && (
-                <JDComparisonView jobDescription={jobDescription} resumeData={resumeData} />
+                <JDComparisonView
+                  key={jdMatchRefreshKey}
+                  jobDescription={jobDescription}
+                  resumeData={resumeData}
+                  jobKeywords={jobKeywords}
+                />
               )}
+
+              {/* Remarks Preview */}
+              {activeTab === 'remarks' && (
+                <div className="p-6">
+                  {remarksEnabled && remarks.trim() ? (
+                    <div className="border-2 border-red-600 bg-white p-4 shadow-sw-default">
+                      <h3 className="font-mono text-sm font-bold uppercase tracking-wider text-red-600 mb-2">
+                        Remarks
+                      </h3>
+                      <p className="text-sm text-ink-soft whitespace-pre-wrap leading-relaxed">
+                        {remarks}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="border-2 border-dashed border-green-400 bg-green-50 p-6 text-center">
+                      <p className="font-mono text-xs uppercase tracking-wider text-green-700">
+                        {remarksEnabled
+                          ? 'Remarks enabled — start typing in the editor on the left.'
+                          : 'Remarks are disabled. Toggle the switch in the editor to enable.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tailor Diff History */}
+              {activeTab === 'tailor' && <TailorDiffPanel entries={tailorDiffHistory} />}
             </div>
           </div>
         </div>
@@ -1000,6 +1512,7 @@ const ResumeBuilderContent = () => {
         step={regenerateWizard.step}
         onStepChange={regenerateWizard.setStep}
         experienceItems={experienceItemsForRegenerate}
+        researchItems={researchItemsForRegenerate}
         projectItems={projectItemsForRegenerate}
         skillsItem={skillsItemForRegenerate}
         selectedItems={regenerateWizard.selectedItems}

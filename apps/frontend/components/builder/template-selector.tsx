@@ -46,6 +46,18 @@ export const TemplateSelector: React.FC<TemplateSelectorProps> = ({ value, onCha
       name: t('builder.formatting.templates.vivid.name'),
       description: t('builder.formatting.templates.vivid.description'),
     },
+    'compact-sidebar': {
+      name: t('builder.formatting.templates.compactSidebar.name'),
+      description: t('builder.formatting.templates.compactSidebar.description'),
+    },
+    'modern-sidebar': {
+      name: t('builder.formatting.templates.modernSidebar.name'),
+      description: t('builder.formatting.templates.modernSidebar.description'),
+    },
+    'modern-sidebar-ats': {
+      name: t('builder.formatting.templates.modernSidebarAts.name'),
+      description: t('builder.formatting.templates.modernSidebarAts.description'),
+    },
   };
 
   return (
@@ -254,6 +266,69 @@ export const TemplateThumbnail: React.FC<TemplateThumbnailProps> = ({ type, isAc
             <div className={`h-0.5 ${accentColor} w-full`}></div>
             <div className={`h-0.5 ${lineColor} w-3/5 opacity-50`}></div>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'compact-sidebar') {
+    // Compact sidebar thumbnail - wider, content-rich sidebar
+    return (
+      <div className={`w-14 h-18 border ${borderColor} bg-white p-1.5 flex flex-col gap-1`}>
+        {/* Header - centered */}
+        <div className="flex flex-col items-center gap-0.5">
+          <div className={`h-1.5 ${lineColor} w-3/4`}></div>
+          <div className={`h-0.5 ${lineColor} w-1/2 opacity-70`}></div>
+        </div>
+        {/* Two columns - narrower main, wider sidebar */}
+        <div className="flex-1 flex gap-1 mt-1">
+          {/* Left column (main) */}
+          <div className="w-3/5 space-y-0.5">
+            <div className={`h-0.5 ${lineColor} w-full`}></div>
+            <div className={`h-0.5 ${lineColor} w-5/6 opacity-50`}></div>
+            <div className="h-0.5"></div>
+            <div className={`h-0.5 ${lineColor} w-full`}></div>
+            <div className={`h-0.5 ${lineColor} w-4/6 opacity-50`}></div>
+          </div>
+          {/* Right column (sidebar, content-heavy) */}
+          <div className="w-2/5 border-l border-paper-tint pl-1 space-y-0.5">
+            <div className={`h-0.5 ${lineColor} w-full`}></div>
+            <div className={`h-0.5 ${lineColor} w-4/5 opacity-50`}></div>
+            <div className={`h-0.5 ${lineColor} w-full`}></div>
+            <div className="h-0.5"></div>
+            <div className={`h-0.5 ${lineColor} w-full`}></div>
+            <div className={`h-0.5 ${lineColor} w-3/5 opacity-50`}></div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'modern-sidebar' || type === 'modern-sidebar-ats') {
+    // Modern sidebar thumbnail - no top header; identity (name + photo) sits at
+    // the top of the wider right sidebar. The ATS variant shares this layout.
+    return (
+      <div className={`w-14 h-18 border ${borderColor} bg-white p-1.5 flex gap-1`}>
+        {/* Left column (main, body content) */}
+        <div className="w-3/5 space-y-0.5">
+          <div className={`h-0.5 ${lineColor} w-full`}></div>
+          <div className={`h-0.5 ${lineColor} w-5/6 opacity-50`}></div>
+          <div className={`h-0.5 ${lineColor} w-4/6 opacity-50`}></div>
+          <div className="h-0.5"></div>
+          <div className={`h-0.5 ${lineColor} w-full`}></div>
+          <div className={`h-0.5 ${lineColor} w-5/6 opacity-50`}></div>
+          <div className={`h-0.5 ${lineColor} w-3/6 opacity-50`}></div>
+        </div>
+        {/* Right column (sidebar): name bar + photo block, then content */}
+        <div className="w-2/5 border-l border-paper-tint pl-1 space-y-0.5">
+          <div className={`h-1 ${lineColor} w-full`}></div>
+          <div className={`h-0.5 ${lineColor} w-2/3 opacity-70`}></div>
+          <div className={`h-4 ${lineColor} w-4/5 mx-auto opacity-80`}></div>
+          <div className={`h-0.5 ${lineColor} w-full opacity-50`}></div>
+          <div className={`h-0.5 ${lineColor} w-3/5 opacity-50`}></div>
+          <div className="h-0.5"></div>
+          <div className={`h-0.5 ${lineColor} w-full`}></div>
+          <div className={`h-0.5 ${lineColor} w-4/5 opacity-50`}></div>
         </div>
       </div>
     );

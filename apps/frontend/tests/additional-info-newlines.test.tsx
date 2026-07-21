@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { AdditionalForm } from '@/components/builder/forms/additional-form';
+import { render, screen } from '@testing-library/react';
+import { arrayToHtml, htmlToArray } from '@/components/builder/forms/additional-form';
 import { ResumeSingleColumn } from '@/components/resume/resume-single-column';
-import type {
-  AdditionalInfo,
-  ResumeData,
-} from '@/components/dashboard/resume-component';
+import type { ResumeData } from '@/components/dashboard/resume-component';
 
 // Components call useTranslations(); return the key so we can match deterministically.
 vi.mock('@/lib/i18n', () => ({
@@ -14,35 +11,31 @@ vi.mock('@/lib/i18n', () => ({
   }),
 }));
 
-describe('AdditionalForm newline handling (issue #763)', () => {
-  it('preserves a trailing blank line so Enter can create a new item', () => {
-    const onChange = vi.fn<(data: AdditionalInfo) => void>();
-    const data: AdditionalInfo = { technicalSkills: ['React'] };
-
-    render(<AdditionalForm data={data} onChange={onChange} />);
-
-    const textarea = screen.getByLabelText('resume.additional.technicalSkills');
-    // Simulate pressing Enter at the end of "React": the value now has a trailing
-    // newline (an empty line). Before the fix this empty line was filtered out on
-    // every keystroke, so the newline never survived a re-render.
-    fireEvent.change(textarea, { target: { value: 'React\n' } });
-
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange.mock.calls[0][0].technicalSkills).toEqual(['React', '']);
+/**
+ * Issue #763 (original): a plain <textarea> + newline-split array meant every
+ * keystroke round-tripped through `onChange`, so a blank line typed via Enter
+ * was filtered out before the next render, and the newline never "stuck".
+ *
+ * The Tiptap-based RichTextEditor replaced that architecture: it owns its own
+ * document state internally and only emits parsed content on change, so a
+ * blank paragraph mid-edit is never destructively erased by a parent re-render.
+ * These tests cover the parsing functions that now sit at that boundary.
+ */
+describe('AdditionalForm HTML <-> array conversion (issue #763)', () => {
+  it('round-trips items through arrayToHtml/htmlToArray', () => {
+    const html = arrayToHtml(['React', 'TypeScript']);
+    expect(htmlToArray(html)).toEqual(['React', 'TypeScript']);
   });
 
-  it('preserves a blank line between two items', () => {
-    const onChange = vi.fn<(data: AdditionalInfo) => void>();
-    const data: AdditionalInfo = {};
+  it('drops blank paragraphs when parsing emitted HTML', () => {
+    // A blank line typed via Enter becomes an empty <p></p>; it must not
+    // surface as a stray empty entry once the editor's content is persisted.
+    expect(htmlToArray('<p>React</p><p></p><p>TypeScript</p>')).toEqual(['React', 'TypeScript']);
+  });
 
-    render(<AdditionalForm data={data} onChange={onChange} />);
-
-    const textarea = screen.getByLabelText('resume.additional.technicalSkills');
-    fireEvent.change(textarea, { target: { value: 'React\n\nTypeScript' } });
-
-    expect(onChange.mock.calls[0][0].technicalSkills).toEqual([
+  it('parses list items alongside paragraphs', () => {
+    expect(htmlToArray('<ul><li>React</li><li>TypeScript</li></ul>')).toEqual([
       'React',
-      '',
       'TypeScript',
     ]);
   });

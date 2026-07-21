@@ -275,7 +275,10 @@
       "stats": {
         "keywordsExtracted": "已提取 {count} 个关键词",
         "matchesFound": "已匹配 {count} 处",
-        "matchRateLabel": "匹配率："
+        "matchRateLabel": "匹配率：",
+        "missingKeywordsTitle": "Missing important keywords",
+        "missingKeywordsHint": "Consider adding these to strengthen your match.",
+        "noMissingKeywords": "All key terms covered."
       }
     },
     "genericItemForm": {
@@ -348,6 +351,20 @@
           "github": "github.com/username/project",
           "website": "https://project-demo.com",
           "description": "项目细节..."
+        }
+      },
+      "hobbies": {
+        "addHobby": "添加爱好",
+        "addFirstHobby": "添加第一个爱好",
+        "fields": {
+          "name": "爱好名称",
+          "where": "地点"
+        },
+        "placeholders": {
+          "name": "摄影",
+          "where": "俱乐部 / 城市 / 组织",
+          "years": "2020年1月 - 至今",
+          "description": "你做了什么或学到了什么..."
         }
       }
     },
@@ -786,6 +803,7 @@
       "projects": "项目经历",
       "skills": "技能与荣誉",
       "skillsOnly": "技能",
+      "hobbies": "兴趣爱好",
       "certifications": "培训与证书",
       "languages": "语言能力",
       "awards": "荣誉奖项",

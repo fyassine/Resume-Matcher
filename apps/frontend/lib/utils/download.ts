@@ -63,30 +63,27 @@ export function sanitizeFilename(
 
 /**
  * Build a personalized download filename for resume or cover letter PDFs.
- * Format: "{Name} - {Type} - {Company}.pdf" (falls back gracefully when data is missing)
+ * Format: "FirstName_LastName_JobTitle_Company.pdf" (underscores, falls back gracefully)
  */
 export function buildResumeFilename(
   name: string | null | undefined,
   company: string | null | undefined,
   fallbackId: string,
-  type: 'resume' | 'cover-letter' = 'resume'
+  type: 'resume' | 'cover-letter' = 'resume',
+  jobTitle: string | null | undefined = null
 ): string {
-  const typeLabel = type === 'resume' ? 'Resume' : 'Cover Letter';
-  const cleanName = name?.trim() || null;
-  const cleanCompany = company?.trim() || null;
+  const cleanName = name?.trim().replace(/\s+/g, '_') || null;
+  const cleanCompany = company?.trim().replace(/\s+/g, '_') || null;
+  const cleanJobTitle = jobTitle?.trim().replace(/\s+/g, '_') || null;
 
-  let raw: string;
-  if (cleanName && cleanCompany) {
-    raw = `${cleanName} - ${typeLabel} - ${cleanCompany}`;
-  } else if (cleanName) {
-    raw = `${cleanName} - ${typeLabel}`;
-  } else {
-    return sanitizeFilename(
-      cleanCompany ? `${typeLabel} - ${cleanCompany}` : null,
-      fallbackId,
-      type
-    );
+  const parts: string[] = [];
+  if (cleanName) parts.push(cleanName);
+  if (cleanJobTitle) parts.push(cleanJobTitle);
+  if (cleanCompany) parts.push(cleanCompany);
+
+  if (parts.length === 0) {
+    return type === 'resume' ? `resume_${fallbackId}.pdf` : `cover_letter_${fallbackId}.pdf`;
   }
 
-  return sanitizeFilename(raw, fallbackId, type);
+  return sanitizeFilename(parts.join('_'), fallbackId, type);
 }

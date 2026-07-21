@@ -14,6 +14,7 @@ interface PageContainerProps {
   children: React.ReactNode;
   contentOffset?: number; // Where this page's content starts (in px)
   contentEnd?: number; // Where this page's content ends (in px)
+  printMode?: boolean; // When true, suppress preview-only chrome (border/shadow)
 }
 
 /**
@@ -32,6 +33,7 @@ export function PageContainer({
   children,
   contentOffset = 0,
   contentEnd,
+  printMode = false,
 }: PageContainerProps) {
   const pageDims = PAGE_DIMENSIONS[pageSize];
   const pageWidthPx = mmToPx(pageDims.width);
@@ -55,12 +57,15 @@ export function PageContainer({
     <div className="relative flex flex-col items-center">
       {/* Page wrapper with scale transform */}
       <div
-        className="relative bg-white border-2 border-black shadow-sw-card origin-top"
+        className={`relative bg-white origin-top ${printMode ? '' : 'border-2 border-black shadow-sw-card'}`}
         style={{
           width: pageWidthPx,
           height: pageHeightPx,
-          transform: `scale(${scale})`,
-          marginBottom: `${pageHeightPx * scale - pageHeightPx + 16}px`,
+          // scale(1) is a no-op visually, but a non-`none` transform makes
+          // Chromium rasterize this subtree when printing to PDF, destroying
+          // the text layer. Omit it entirely when scale is 1 (print mode).
+          transform: scale === 1 ? undefined : `scale(${scale})`,
+          marginBottom: printMode ? 0 : `${pageHeightPx * scale - pageHeightPx + 16}px`,
         }}
       >
         {/* Margin guides overlay */}
@@ -108,7 +113,11 @@ export function PageContainer({
         {/* Page number indicator */}
         <div
           className="absolute bottom-2 right-3 font-mono text-[10px] text-steel-grey uppercase tracking-wider"
-          style={{ transform: `scale(${1 / scale})`, transformOrigin: 'bottom right' }}
+          style={
+            scale === 1
+              ? { transformOrigin: 'bottom right' }
+              : { transform: `scale(${1 / scale})`, transformOrigin: 'bottom right' }
+          }
         >
           Page {pageNumber} of {totalPages}
         </div>

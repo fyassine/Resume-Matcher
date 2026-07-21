@@ -6,7 +6,7 @@ import { useTranslations } from '@/lib/i18n';
 
 export interface CoverLetterPersonalInfo {
   name?: string;
-  title?: string;
+  title?: string | null;
   email?: string;
   phone?: string;
   location?: string;

@@ -19,6 +19,8 @@ export interface ExperienceEntry {
   company: string;
   location?: string;
   years?: string;
+  github?: string;
+  website?: string;
   description: string[];
 }
 
@@ -62,6 +64,7 @@ export interface ResumeFieldDiff {
     | 'summary'
     | 'certification'
     | 'experience'
+    | 'research'
     | 'education'
     | 'project'
     | 'language'
@@ -76,6 +79,7 @@ export interface ResumePreview {
   personalInfo: PersonalInfo;
   summary?: string;
   workExperience: ExperienceEntry[];
+  research?: ExperienceEntry[];
   education: EducationEntry[];
   personalProjects: ProjectEntry[];
   additional: AdditionalInfo;
