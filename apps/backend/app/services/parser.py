@@ -69,7 +69,7 @@ def restore_dates_from_markdown(
         return parsed_data
 
     patched = 0
-    for section_key in ("workExperience", "education", "personalProjects"):
+    for section_key in ("workExperience", "research", "education", "personalProjects"):
         for entry in parsed_data.get(section_key, []):
             if not isinstance(entry, dict):
                 continue

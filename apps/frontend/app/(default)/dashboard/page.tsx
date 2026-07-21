@@ -2,7 +2,8 @@
 
 import { SwissGrid } from '@/components/home/swiss-grid';
 import { ResumeUploadDialog } from '@/components/dashboard/resume-upload-dialog';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { MasterResumeChoiceDialog } from '@/components/dashboard/master-resume-choice-dialog';
+import { useState, useEffect, useCallback, useRef, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -20,6 +21,9 @@ import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle';
 import Upload from 'lucide-react/dist/esm/icons/upload';
 import X from 'lucide-react/dist/esm/icons/x';
 import Search from 'lucide-react/dist/esm/icons/search';
+import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal';
+import Copy from 'lucide-react/dist/esm/icons/copy';
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 
 import {
   fetchResume,
@@ -29,6 +33,7 @@ import {
   fetchJobDescription,
   updateApplicationStatus,
   exportApplications,
+  cloneResume,
   type ResumeListItem,
   type ApplicationStatus,
 } from '@/lib/api/resume';
@@ -45,13 +50,21 @@ export default function DashboardPage() {
   const [tailoredResumes, setTailoredResumes] = useState<ResumeListItem[]>([]);
   const [isRetrying, setIsRetrying] = useState(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [isMasterChoiceDialogOpen, setIsMasterChoiceDialogOpen] = useState(false);
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [companyFilter, setCompanyFilter] = useState<string>('__all__');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | '__all__'>('__all__');
   const [isExporting, setIsExporting] = useState(false);
+  const [backupPending, setBackupPending] = useState(false);
   const router = useRouter();
+
+  // Row-level action state
+  const [showDeleteRowDialog, setShowDeleteRowDialog] = useState(false);
+  const [resumeToDelete, setResumeToDelete] = useState<string | null>(null);
+  const [cloningResumeId, setCloningResumeId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   // Status cache for optimistic counter updates and LLM status check
   const {
@@ -73,6 +86,26 @@ export default function DashboardPage() {
     if (stored) setProfilePhoto(stored);
   }, []);
 
+  // Track whether a backup export is pending (set by builder after save)
+  useEffect(() => {
+    setBackupPending(localStorage.getItem('backup_pending') === 'true');
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'backup_pending') {
+        setBackupPending(e.newValue === 'true');
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Close kebab menu when clicking outside
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleClickOutside = () => setOpenMenuId(null);
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, [openMenuId]);
+
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -81,21 +114,52 @@ export default function DashboardPage() {
       const src = ev.target?.result as string;
       const img = new Image();
       img.onload = () => {
-        // Render at 3x the display size for sharp output on HiDPI screens
-        // and crisp PDF embedding. Cap at the source size to avoid upscaling.
-        const targetSize = Math.min(330, Math.min(img.width, img.height));
+        // The photo is stored as-is (no cropping) so its aspect ratio is up to
+        // the user — templates that want a square avatar object-fit:cover it at
+        // render time. Downscale only (never upscale a small upload) so the
+        // longest edge is at most 800px: enough for print at the sizes templates
+        // render the photo, while keeping the stored data URL small.
+        const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+
+        // Draw the full image to a scratch canvas, then progressively halve down
+        // to the target. A single large-ratio canvas downscale aliases fine
+        // textures (e.g. a fabric weave) into moiré; halving in <=2x steps lets
+        // the browser anti-alias cleanly at each step.
+        let current = document.createElement('canvas');
+        current.width = img.width;
+        current.height = img.height;
+        const sctx = current.getContext('2d');
+        if (!sctx) return;
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.drawImage(img, 0, 0);
+
+        while (current.width > targetW * 2) {
+          const nextW = Math.max(targetW, Math.round(current.width / 2));
+          const nextH = Math.max(targetH, Math.round(current.height / 2));
+          const next = document.createElement('canvas');
+          next.width = nextW;
+          next.height = nextH;
+          const nctx = next.getContext('2d');
+          if (!nctx) return;
+          nctx.imageSmoothingEnabled = true;
+          nctx.imageSmoothingQuality = 'high';
+          nctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, nextW, nextH);
+          current = next;
+        }
+
         const canvas = document.createElement('canvas');
-        canvas.width = targetSize;
-        canvas.height = targetSize;
+        canvas.width = targetW;
+        canvas.height = targetH;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        const size = Math.min(img.width, img.height);
-        const sx = (img.width - size) / 2;
-        const sy = (img.height - size) / 2;
-        ctx.drawImage(img, sx, sy, size, size, 0, 0, targetSize, targetSize);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        ctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, targetW, targetH);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
         localStorage.setItem('profile_photo', dataUrl);
         setProfilePhoto(dataUrl);
       };
@@ -182,6 +246,8 @@ export default function DashboardPage() {
       if (blob) {
         const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
         downloadBlobAsFile(blob, `applications_${ts}.zip`);
+        localStorage.removeItem('backup_pending');
+        setBackupPending(false);
       }
     } catch (err) {
       console.error('Export failed:', err);
@@ -190,7 +256,41 @@ export default function DashboardPage() {
     }
   };
 
+  const handleCloneResume = async (resumeId: string) => {
+    setOpenMenuId(null);
+    setCloningResumeId(resumeId);
+    try {
+      await cloneResume(resumeId);
+      await loadTailoredResumes();
+    } catch (err) {
+      console.error('Failed to clone resume:', err);
+    } finally {
+      setCloningResumeId(null);
+    }
+  };
+
+  const handleDeleteRowRequest = (resumeId: string) => {
+    setOpenMenuId(null);
+    setResumeToDelete(resumeId);
+    setShowDeleteRowDialog(true);
+  };
+
+  const confirmDeleteRow = async () => {
+    if (!resumeToDelete) return;
+    try {
+      await deleteResume(resumeToDelete);
+      setTailoredResumes((prev) => prev.filter((r) => r.resume_id !== resumeToDelete));
+      decrementResumes();
+    } catch (err) {
+      console.error('Failed to delete resume:', err);
+    } finally {
+      setResumeToDelete(null);
+      setShowDeleteRowDialog(false);
+    }
+  };
+
   // Check if LLM is configured (API key is set)
+
   const isLlmConfigured = !statusLoading && systemStatus?.llm_configured;
 
   const isTailorEnabled =
@@ -319,6 +419,23 @@ export default function DashboardPage() {
     // Update cached counters
     incrementResumes();
     setHasMasterResume(true);
+  };
+
+  const handleChooseUpload = () => {
+    setIsMasterChoiceDialogOpen(false);
+    setIsUploadDialogOpen(true);
+  };
+
+  const handleChooseWizard = () => {
+    setIsMasterChoiceDialogOpen(false);
+    router.push('/resume-wizard');
+  };
+
+  const handleInitializeMasterKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setIsMasterChoiceDialogOpen(true);
+    }
   };
 
   const handleRetryProcessing = async (e: React.MouseEvent) => {
@@ -498,9 +615,11 @@ export default function DashboardPage() {
         <div className="flex flex-col gap-2">
           <h2 className="font-mono text-xs font-bold uppercase tracking-wider">Profile Photo</h2>
           <p className="font-mono text-xs text-steel-grey leading-relaxed">
-            Used in your resume header across all templates.
+            Used across all resume templates and shown as-is — not cropped — so the photo&apos;s
+            shape is up to you.
             <br />
-            Recommended: square image, min 110×110 px.
+            Recommended: portrait, 3:4 ratio (e.g. 600×800 px, up to 900×1200 px for print), JPG or
+            PNG, head centered on a plain background.
           </p>
           <div className="flex items-center gap-2 mt-1">
             <input
@@ -574,15 +693,17 @@ export default function DashboardPage() {
                     <option value="not_applied">Not applied</option>
                     <option value="in_progress">In progress</option>
                     <option value="applied">Applied</option>
+                    <option value="accepted">Accepted</option>
+                    <option value="rejected">Rejected</option>
                   </select>
                   <Button
-                    variant="success"
+                    variant={backupPending ? 'destructive' : 'success'}
                     onClick={handleExportAll}
                     disabled={isExporting}
                     className="h-10 rounded-none font-mono text-xs uppercase"
                   >
                     {isExporting ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                    {isExporting ? 'Exporting…' : 'Export All'}
+                    {isExporting ? 'Exporting…' : backupPending ? 'Backup Pending' : 'Export All'}
                   </Button>
                 </div>
               </div>
@@ -600,6 +721,7 @@ export default function DashboardPage() {
                     <th className="font-mono text-xs uppercase px-4 py-3 text-right hidden lg:table-cell whitespace-nowrap">
                       Last Edited
                     </th>
+                    <th className="w-10 px-2 py-3" />
                   </tr>
                 </thead>
                 <tbody>
@@ -617,6 +739,18 @@ export default function DashboardPage() {
                     const color = cardPalette[hashTitle(title) % cardPalette.length];
                     const monogram = getMonogram(title);
                     const status: ApplicationStatus = resume.application_status ?? 'not_applied';
+                    const statusColorClass =
+                      status === 'applied'
+                        ? 'border-green-700 text-green-700'
+                        : status === 'accepted'
+                          ? 'border-emerald-600 text-emerald-600'
+                          : status === 'in_progress'
+                            ? 'border-blue-700 text-blue-700'
+                            : status === 'rejected'
+                              ? 'border-red-600 text-red-600'
+                              : 'border-steel-grey text-steel-grey';
+                    const isMenuOpen = openMenuId === resume.resume_id;
+                    const isCloning = cloningResumeId === resume.resume_id;
                     return (
                       <tr
                         key={resume.resume_id}
@@ -648,17 +782,13 @@ export default function DashboardPage() {
                                 e.target.value as ApplicationStatus
                               )
                             }
-                            className={`border-2 rounded-none px-2 py-1 font-mono text-xs uppercase bg-white focus:outline-none ${
-                              status === 'applied'
-                                ? 'border-green-700 text-green-700'
-                                : status === 'in_progress'
-                                  ? 'border-blue-700 text-blue-700'
-                                  : 'border-steel-grey text-steel-grey'
-                            }`}
+                            className={`border-2 rounded-none px-2 py-1 font-mono text-xs uppercase bg-white focus:outline-none ${statusColorClass}`}
                           >
                             <option value="not_applied">Not applied</option>
                             <option value="in_progress">In progress</option>
                             <option value="applied">Applied</option>
+                            <option value="accepted">Accepted</option>
+                            <option value="rejected">Rejected</option>
                           </select>
                         </td>
                         <td className="px-4 py-3 hidden md:table-cell">
@@ -671,13 +801,60 @@ export default function DashboardPage() {
                             {formatDate(resume.updated_at || resume.created_at)}
                           </span>
                         </td>
+                        {/* Actions kebab menu */}
+                        <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
+                          <div className="relative">
+                            <button
+                              id={`menu-btn-${resume.resume_id}`}
+                              className="w-8 h-8 flex items-center justify-center rounded-none border border-transparent hover:border-black hover:bg-black hover:text-white transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
+                              onClick={() =>
+                                setOpenMenuId((prev) =>
+                                  prev === resume.resume_id ? null : resume.resume_id
+                                )
+                              }
+                              aria-label="More actions"
+                              aria-haspopup="true"
+                              aria-expanded={isMenuOpen}
+                            >
+                              {isCloning ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <MoreHorizontal className="w-4 h-4" />
+                              )}
+                            </button>
+                            {isMenuOpen && (
+                              <div
+                                className="absolute right-0 top-full mt-1 w-36 bg-white border-2 border-black shadow-sw-default z-50"
+                                role="menu"
+                              >
+                                <button
+                                  className="w-full flex items-center gap-2 px-3 py-2 font-mono text-xs uppercase hover:bg-blue-50 text-left"
+                                  role="menuitem"
+                                  onClick={() => handleCloneResume(resume.resume_id)}
+                                  disabled={isCloning}
+                                >
+                                  <Copy className="w-3 h-3 shrink-0" />
+                                  Clone
+                                </button>
+                                <button
+                                  className="w-full flex items-center gap-2 px-3 py-2 font-mono text-xs uppercase hover:bg-red-50 text-red-600 text-left"
+                                  role="menuitem"
+                                  onClick={() => handleDeleteRowRequest(resume.resume_id)}
+                                >
+                                  <Trash2 className="w-3 h-3 shrink-0" />
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
                   {filtersActive && filteredResumes.length === 0 && (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         className="px-4 py-8 text-center font-mono text-sm uppercase text-steel-grey"
                       >
                         No resumes match the current filters.
@@ -718,29 +895,46 @@ export default function DashboardPage() {
               </Card>
             </Link>
           ) : (
-            <ResumeUploadDialog
-              open={isUploadDialogOpen}
-              onOpenChange={setIsUploadDialogOpen}
-              onUploadComplete={handleUploadComplete}
-              trigger={
-                <Card variant="interactive" className="h-44 hover:bg-primary hover:text-canvas">
-                  <div className="flex-1 flex flex-col justify-between pointer-events-none">
-                    <div className="w-14 h-14 border-2 border-current flex items-center justify-center mb-4">
-                      <span className="text-2xl leading-none relative top-[-2px]">+</span>
-                    </div>
-                    <div>
-                      <CardTitle className="text-xl uppercase">
-                        {t('dashboard.initializeMasterResume')}
-                      </CardTitle>
-                      <CardDescription className="mt-2 opacity-60 group-hover:opacity-100 text-current">
-                        {'// '}
-                        {t('dashboard.initializeSequence')}
-                      </CardDescription>
-                    </div>
+            <>
+              <Card
+                variant="interactive"
+                className="aspect-square h-full hover:bg-primary hover:text-canvas"
+                role="button"
+                tabIndex={0}
+                aria-label={t('dashboard.initializeMasterResume')}
+                onClick={() => setIsMasterChoiceDialogOpen(true)}
+                onKeyDown={handleInitializeMasterKeyDown}
+              >
+                <div className="flex-1 flex flex-col justify-between pointer-events-none">
+                  <div className="w-14 h-14 border-2 border-current flex items-center justify-center mb-4">
+                    <span className="text-2xl leading-none relative top-[-2px]">+</span>
                   </div>
-                </Card>
-              }
-            />
+                  <div>
+                    <CardTitle className="text-xl uppercase">
+                      {t('dashboard.initializeMasterResume')}
+                    </CardTitle>
+                    <CardDescription className="mt-2 opacity-60 group-hover:opacity-100 text-current">
+                      {'// '}
+                      {t('dashboard.initializeSequence')}
+                    </CardDescription>
+                  </div>
+                </div>
+              </Card>
+              <MasterResumeChoiceDialog
+                open={isMasterChoiceDialogOpen}
+                onOpenChange={setIsMasterChoiceDialogOpen}
+                onChooseUpload={handleChooseUpload}
+                onChooseWizard={handleChooseWizard}
+              />
+              <ResumeUploadDialog
+                open={isUploadDialogOpen}
+                onOpenChange={setIsUploadDialogOpen}
+                onUploadComplete={handleUploadComplete}
+                trigger={
+                  <button type="button" className="hidden" tabIndex={-1} aria-hidden="true" />
+                }
+              />
+            </>
           )
         ) : (
           // Master Resume Exists
@@ -840,6 +1034,21 @@ export default function DashboardPage() {
           confirmLabel={t('dashboard.deleteAndReupload')}
           cancelLabel={t('confirmations.keepResumeCancelLabel')}
           onConfirm={confirmDeleteAndReupload}
+          variant="danger"
+        />
+
+        {/* Row-level delete confirmation */}
+        <ConfirmDialog
+          open={showDeleteRowDialog}
+          onOpenChange={(open) => {
+            setShowDeleteRowDialog(open);
+            if (!open) setResumeToDelete(null);
+          }}
+          title="Delete resume?"
+          description="This will permanently delete this resume and cannot be undone."
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          onConfirm={confirmDeleteRow}
           variant="danger"
         />
       </SwissGrid>

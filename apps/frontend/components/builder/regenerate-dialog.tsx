@@ -11,7 +11,14 @@ import {
   DialogClose,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Briefcase, FolderKanban, Lightbulb, ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  Briefcase,
+  FlaskConical,
+  FolderKanban,
+  Lightbulb,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 import type { RegenerateItemInput } from '@/lib/api/enrichment';
 
@@ -19,6 +26,7 @@ interface RegenerateDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   experienceItems: RegenerateItemInput[];
+  researchItems: RegenerateItemInput[];
   projectItems: RegenerateItemInput[];
   skillsItem: RegenerateItemInput | null;
   selectedItems: RegenerateItemInput[];
@@ -37,6 +45,7 @@ export const RegenerateDialog: React.FC<RegenerateDialogProps> = ({
   open,
   onOpenChange,
   experienceItems,
+  researchItems,
   projectItems,
   skillsItem,
   selectedItems,
@@ -45,7 +54,7 @@ export const RegenerateDialog: React.FC<RegenerateDialogProps> = ({
 }) => {
   const { t } = useTranslations();
   const [expandedSections, setExpandedSections] = React.useState<Set<string>>(
-    new Set(['experience', 'projects', 'skills'])
+    new Set(['experience', 'research', 'projects', 'skills'])
   );
 
   const toggleSection = (section: string) => {
@@ -70,7 +79,11 @@ export const RegenerateDialog: React.FC<RegenerateDialogProps> = ({
     }
   };
 
-  const hasItems = experienceItems.length > 0 || projectItems.length > 0 || skillsItem !== null;
+  const hasItems =
+    experienceItems.length > 0 ||
+    researchItems.length > 0 ||
+    projectItems.length > 0 ||
+    skillsItem !== null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -118,6 +131,45 @@ export const RegenerateDialog: React.FC<RegenerateDialogProps> = ({
               {expandedSections.has('experience') && (
                 <div className="border-t border-black">
                   {experienceItems.map((item) => (
+                    <ItemRow
+                      key={item.item_id}
+                      item={item}
+                      isSelected={isSelected(item)}
+                      onToggle={() => toggleItem(item)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Research Section */}
+          {researchItems.length > 0 && (
+            <div className="border border-black">
+              <button
+                type="button"
+                onClick={() => toggleSection('research')}
+                aria-expanded={expandedSections.has('research')}
+                className="w-full p-4 flex items-center justify-between bg-background hover:bg-secondary transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <FlaskConical className="w-5 h-5" />
+                  <span className="font-mono text-sm uppercase tracking-wider font-medium">
+                    {t('builder.regenerate.selectDialog.research')}
+                  </span>
+                  <span className="font-mono text-xs text-steel-grey">
+                    ({researchItems.length})
+                  </span>
+                </div>
+                {expandedSections.has('research') ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronRight className="w-4 h-4" />
+                )}
+              </button>
+              {expandedSections.has('research') && (
+                <div className="border-t border-black">
+                  {researchItems.map((item) => (
                     <ItemRow
                       key={item.item_id}
                       item={item}

@@ -68,6 +68,19 @@ def _extract_item_from_resume(processed_data: dict, item_id: str) -> dict:
             "subtitle": entry.get("company", ""),
             "current_description": desc if isinstance(desc, list) else [desc] if isinstance(desc, str) and desc else [],
         }
+    elif prefix == "res":
+        entries = processed_data.get("research", [])
+        if not isinstance(entries, list) or index >= len(entries):
+            return {}
+        entry = entries[index]
+        desc = entry.get("description", [])
+        return {
+            "item_id": item_id,
+            "item_type": "research",
+            "title": entry.get("title", ""),
+            "subtitle": entry.get("company", ""),
+            "current_description": desc if isinstance(desc, list) else [desc] if isinstance(desc, str) and desc else [],
+        }
     elif prefix == "proj":
         entries = processed_data.get("personalProjects", [])
         if not isinstance(entries, list) or index >= len(entries):
@@ -92,7 +105,7 @@ async def analyze_resume(resume_id: str) -> AnalysisResponse:
     vague, or incomplete descriptions and generates clarifying questions.
     """
     # Fetch resume
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -177,7 +190,7 @@ async def generate_enhancements(request: EnhanceRequest) -> EnhancementPreview:
     improved description bullets for each item.
     """
     # Fetch resume
-    resume = db.get_resume(request.resume_id)
+    resume = await db.get_resume(request.resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -335,7 +348,7 @@ async def apply_enhancements(
     the enhanced descriptions.
     """
     # Fetch resume
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -370,6 +383,21 @@ async def apply_enhancements(
             except (ValueError, IndexError) as e:
                 logger.warning(f"Could not apply experience enhancement for {item_id}: {e}")
 
+        elif item_type == "research":
+            # Parse item_id like "res_0" to get index
+            try:
+                index = int(item_id.split("_")[1])
+                if "research" in updated_data and index < len(updated_data["research"]):
+                    # Get existing description and ADD new bullets
+                    existing_desc = updated_data["research"][index].get("description", [])
+                    if isinstance(existing_desc, list):
+                        updated_data["research"][index]["description"] = existing_desc + additional_bullets
+                    else:
+                        # Handle edge case where description might be a string
+                        updated_data["research"][index]["description"] = [existing_desc] + additional_bullets if existing_desc else additional_bullets
+            except (ValueError, IndexError) as e:
+                logger.warning(f"Could not apply research enhancement for {item_id}: {e}")
+
         elif item_type == "project":
             # Parse item_id like "proj_0" to get index
             try:
@@ -388,7 +416,7 @@ async def apply_enhancements(
     # Update the resume in database
     updated_content = json.dumps(updated_data, indent=2)
     try:
-        db.update_resume(
+        await db.update_resume(
             resume_id,
             {
                 "content": updated_content,
@@ -492,7 +520,7 @@ async def regenerate_items(request: RegenerateRequest) -> RegenerateResponse:
     then uses AI to rewrite the content addressing the user's concerns.
     """
     # Validate resume exists
-    resume = db.get_resume(request.resume_id)
+    resume = await db.get_resume(request.resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -554,7 +582,7 @@ async def apply_regenerated_items(
     the regenerated descriptions.
     """
     # Fetch resume
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -699,6 +727,61 @@ async def apply_regenerated_items(
             else:
                 apply_failures.append(item_id)
 
+        elif item_type == "research":
+            research = updated_data.get("research", [])
+            if not isinstance(research, list):
+                apply_failures.append(item_id)
+                continue
+
+            index = _parse_index(item_id, r"res_(\d+)")
+            if index is None:
+                apply_failures.append(item_id)
+                continue
+
+            expected_title = item.title
+            expected_company = item.subtitle
+            expected_original_content = item.original_content
+
+            resolved_index = None
+            if 0 <= index < len(research):
+                entry = research[index] if isinstance(research[index], dict) else {}
+                entry_title = _normalize_match_value(str(entry.get("title", "")))
+                entry_company = _normalize_match_value(str(entry.get("company", "")))
+                if entry_title == _normalize_match_value(expected_title) and (
+                    not _normalize_match_value(expected_company)
+                    or entry_company == _normalize_match_value(expected_company)
+                ) and _lines_equal(entry.get("description"), expected_original_content):
+                    resolved_index = index
+
+            if resolved_index is None:
+                resolved_index = _find_unique_index_by_metadata(
+                    research,
+                    title_key="title",
+                    subtitle_key="company",
+                    expected_title=expected_title,
+                    expected_subtitle=expected_company,
+                    expected_original_content=expected_original_content,
+                    content_key="description",
+                )
+
+            if resolved_index is None:
+                logger.warning(
+                    "apply-regenerated: research item mismatch; resume may have changed. "
+                    f"resume_id={resume_id} item_id={item_id} expected_title={expected_title!r} "
+                    f"expected_company={expected_company!r}"
+                )
+                apply_failures.append(item_id)
+                continue
+
+            entry = research[resolved_index]
+            if isinstance(entry, dict):
+                if not _lines_equal(entry.get("description"), expected_original_content):
+                    apply_failures.append(item_id)
+                    continue
+                entry["description"] = new_content
+            else:
+                apply_failures.append(item_id)
+
         elif item_type == "project":
             projects = updated_data.get("personalProjects", [])
             if not isinstance(projects, list):
@@ -789,7 +872,7 @@ async def apply_regenerated_items(
     # Update the resume in database
     updated_content = json.dumps(updated_data, indent=2)
     try:
-        db.update_resume(
+        await db.update_resume(
             resume_id,
             {
                 "content": updated_content,

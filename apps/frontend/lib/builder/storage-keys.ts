@@ -6,3 +6,5 @@ export const outreachDraftKey = (resumeId: string) => `resume_builder_outreach_$
 export const checklistKey = (resumeId: string) => `checklist_completed_${resumeId}`;
 export const tailorChecklistKey = (masterResumeId: string) => `tailor_checklist_${masterResumeId}`;
 export const remarksKey = (resumeId: string) => `resume_builder_remarks_${resumeId}`;
+/** Stores the ordered history of tailor diffs for a resume (array, newest first). */
+export const tailorDiffKey = (resumeId: string) => `resume_builder_tailor_diff_${resumeId}`;

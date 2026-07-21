@@ -126,10 +126,12 @@ def _build_print_url(
     return f"{settings.frontend_base_url}/print/cover-letter/{resume_id}?{'&'.join(params)}"
 
 
-async def _render_pdf_safe(url: str, page_size: str, selector: str) -> bytes | None:
+async def _render_pdf_safe(
+    url: str, page_size: str, selector: str, margins: dict[str, int] | None = None
+) -> bytes | None:
     """Render a PDF, swallow errors so a single bad resume doesn't kill the export."""
     try:
-        return await render_resume_pdf(url, page_size, selector=selector)
+        return await render_resume_pdf(url, page_size, selector=selector, margins=margins)
     except PDFRenderError as exc:
         logger.warning(f"Skipping PDF for {url}: {exc}")
         return None
@@ -191,7 +193,10 @@ async def export_applications(request: ExportApplicationsRequest) -> StreamingRe
         resume_url = _build_print_url(
             "resume", resume_id, page_size, photo_uuid, request.locale
         )
-        pdf_bytes = await _render_pdf_safe(resume_url, page_size, ".resume-print")
+        # Margins are baked into each page's HTML via PageContainer's inset
+        # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+        resume_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
+        pdf_bytes = await _render_pdf_safe(resume_url, page_size, ".resume-print", resume_margins)
         if pdf_bytes:
             (resumes_dir / resume_filename).write_bytes(pdf_bytes)
         else:

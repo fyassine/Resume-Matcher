@@ -1,0 +1,60 @@
+@import './_tokens.css';
+
+/*
+  Compact Sidebar Template
+  ID: compact-sidebar
+
+  Experience + education in the main column; skills, languages, projects and
+  hobbies in a content-rich sidebar. Sidebar is wider than the swiss two-column
+  variant because it carries more sections.
+*/
+
+.grid {
+  display: grid;
+  grid-template-columns: 60% 40%; /* Wider sidebar for the extra sections */
+  gap: var(--section-gap);
+  margin-top: var(--section-gap);
+  align-items: start;
+}
+
+.mainColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  padding-right: 0.875rem;
+  border-right: 1px solid var(--resume-border-tertiary);
+  overflow: hidden;
+}
+
+.sidebarColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  padding-left: 0.75rem;
+  overflow: hidden;
+  min-width: 0;
+}
+
+/* Categorized skills: a small label followed by the comma-joined skills. */
+.skillCategory {
+  margin-bottom: var(--item-gap);
+}
+
+.skillCategoryLabel {
+  font-weight: 700;
+}
+
+/* Stacked languages: name on its own line, proficiency wrapping beneath. */
+.languageRow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.languageName {
+  font-weight: 600;
+}
+
+.languageProficiency {
+  font-family: var(--resume-font-mono);
+}

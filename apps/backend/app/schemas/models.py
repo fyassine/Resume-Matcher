@@ -5,7 +5,7 @@ import re
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _TEXT_VALUE_KEYS = (
     "text",
@@ -200,10 +200,23 @@ class Hobby(BaseModel):
         return _coerce_string_list(value)
 
 
+class SkillCategory(BaseModel):
+    """A named group of skills (e.g. 'Machine Learning')."""
+
+    name: str = ""
+    skills: list[str] = Field(default_factory=list)
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _normalize_skills(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
+
 class AdditionalInfo(BaseModel):
     """Additional information section."""
 
     technicalSkills: list[str] = Field(default_factory=list)
+    skillCategories: list[SkillCategory] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     certificationsTraining: list[str] = Field(default_factory=list)
     awards: list[str] = Field(default_factory=list)
@@ -231,6 +244,7 @@ class SectionMeta(BaseModel):
     isDefault: bool = True  # True for built-in sections
     isVisible: bool = True  # Whether to show in resume
     order: int = 0  # Display order (0 = first after personalInfo)
+    column: Literal["main", "sidebar"] | None = None  # Two-column templates; None = template default
 
 
 class CustomSectionItem(BaseModel):
@@ -315,13 +329,22 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "order": 2,
     },
     {
+        "id": "research",
+        "key": "research",
+        "displayName": "Research",
+        "sectionType": SectionType.ITEM_LIST,
+        "isDefault": True,
+        "isVisible": True,
+        "order": 3,
+    },
+    {
         "id": "education",
         "key": "education",
         "displayName": "Education",
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 3,
+        "order": 4,
     },
     {
         "id": "personalProjects",
@@ -330,7 +353,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 4,
+        "order": 5,
     },
     {
         "id": "additional",
@@ -339,7 +362,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.STRING_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 5,
+        "order": 6,
     },
 ]
 
@@ -366,6 +389,7 @@ class ResumeData(BaseModel):
     personalInfo: PersonalInfo = Field(default_factory=PersonalInfo)
     summary: str = ""
     workExperience: list[Experience] = Field(default_factory=list)
+    research: list[Experience] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     personalProjects: list[Project] = Field(default_factory=list)
     hobbies: list[Hobby] = Field(default_factory=list)
@@ -402,6 +426,74 @@ class RawResume(BaseModel):
     processing_status: str = "pending"  # pending, processing, ready, failed
 
 
+class TemplateMarginSettings(BaseModel):
+    """Page margins in millimeters."""
+
+    top: int
+    bottom: int
+    left: int
+    right: int
+
+
+class TemplateSpacingSettings(BaseModel):
+    """Spacing levels (1-5) for a column's layout."""
+
+    section: int = Field(ge=1, le=5)
+    item: int = Field(ge=1, le=5)
+    lineHeight: int = Field(ge=1, le=5)
+
+
+class TemplateFontSizeSettings(BaseModel):
+    """Font sizing for the main column."""
+
+    base: int = Field(ge=1, le=9)
+    headerScale: int = Field(ge=1, le=5)
+    headerFont: Literal["serif", "sans-serif", "mono"]
+    bodyFont: Literal["serif", "sans-serif", "mono"]
+
+
+class TemplateColumnFontSize(BaseModel):
+    """Font sizing for a sidebar column override (no font-family, inherits global)."""
+
+    base: int = Field(ge=1, le=9)
+    headerScale: int = Field(ge=1, le=5)
+
+
+class TemplateColumnFormatting(BaseModel):
+    """Per-column spacing/font-size override (Compact Sidebar, Modern Sidebar)."""
+
+    spacing: TemplateSpacingSettings
+    fontSize: TemplateColumnFontSize
+
+
+class TemplateSettings(BaseModel):
+    """Resume template selection and formatting controls.
+
+    Mirrors apps/frontend/lib/types/template-settings.ts — keep both in sync
+    when adding fields.
+    """
+
+    template: Literal[
+        "swiss-single",
+        "swiss-two-column",
+        "modern",
+        "modern-two-column",
+        "compact-sidebar",
+        "modern-sidebar",
+        "modern-sidebar-ats",
+    ]
+    pageSize: Literal["A4", "LETTER"]
+    margins: TemplateMarginSettings
+    spacing: TemplateSpacingSettings
+    fontSize: TemplateFontSizeSettings
+    compactMode: bool = False
+    showContactIcons: bool = False
+    showPhoto: bool = True
+    accentColor: Literal["blue", "green", "orange", "red"] = "blue"
+    compactProjectLinks: bool = False
+    sidebar: TemplateColumnFormatting
+
+
 class ResumeFetchData(BaseModel):
     """Data payload for resume fetch response."""
 
@@ -412,6 +504,7 @@ class ResumeFetchData(BaseModel):
     outreach_message: str | None = None
     parent_id: str | None = None  # For determining if resume is tailored
     title: str | None = None
+    template_settings: TemplateSettings | None = None
 
 
 class ResumeFetchResponse(BaseModel):
@@ -434,7 +527,7 @@ class ResumeSummary(BaseModel):
     title: str | None = None
     targetJobTitle: str | None = None
     targetCompany: str | None = None
-    application_status: Literal["not_applied", "in_progress", "applied"] = "not_applied"
+    application_status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"] = "not_applied"
     applied_at: str | None = None
 
 
@@ -487,8 +580,11 @@ class ResumeFieldDiff(BaseModel):
         "summary",
         "certification",
         "experience",
+        "research",
         "education",
         "project",
+        "language",
+        "award",
     ]
     change_type: Literal["added", "removed", "modified"]
     original_value: str | None = None
@@ -707,6 +803,9 @@ class ApiKeysUpdateRequest(BaseModel):
     openrouter: str | None = None
     deepseek: str | None = None
     groq: str | None = None
+    # Local/self-hosted providers that may sit behind an auth proxy.
+    openai_compatible: str | None = None
+    ollama: str | None = None
 
 
 class ApiKeysUpdateResponse(BaseModel):
@@ -738,7 +837,13 @@ class UpdateTitleRequest(BaseModel):
 class UpdateApplicationStatusRequest(BaseModel):
     """Request to update the application status for a resume."""
 
-    status: Literal["not_applied", "in_progress", "applied"]
+    status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"]
+
+
+class UpdateTemplateSettingsRequest(BaseModel):
+    """Request to update the template/formatting settings for a resume."""
+
+    settings: TemplateSettings
 
 
 class ResetDatabaseRequest(BaseModel):
@@ -781,11 +886,24 @@ class ResumeChange(BaseModel):
         description="Dot+bracket path, e.g. 'workExperience[0].description[1]'"
     )
     action: Literal["replace", "append", "reorder", "add_skill"]
-    original: str | None = Field(
-        default=None, description="Current text at path — for verification"
+    original: str | list[str] | None = Field(
+        default=None,
+        description="Current text at path — for verification. May be a list (the "
+        "current items) for the reorder action; only used for text verification of "
+        "replace/append, ignored otherwise.",
     )
     value: str | list[str] = Field(description="New content")
     reason: str = Field(description="Why this change helps match the JD")
+
+    @model_validator(mode="after")
+    def _list_original_only_for_reorder(self) -> "ResumeChange":
+        """A list ``original`` is only meaningful for ``reorder`` (the LLM sends
+        the current items). For the text actions it must stay a string/None — a
+        list there would silently bypass the replace verification gate and crash
+        the invented-metrics check, so reject it at parse time."""
+        if isinstance(self.original, list) and self.action != "reorder":
+            raise ValueError("'original' may be a list only for the reorder action")
+        return self
 
 
 class ImproveDiffResult(BaseModel):

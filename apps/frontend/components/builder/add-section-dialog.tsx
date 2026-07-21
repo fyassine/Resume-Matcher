@@ -13,7 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Plus, FileText, List, ListOrdered } from 'lucide-react';
+import { Plus, FileText, ListOrdered } from 'lucide-react';
 import type { SectionType } from '@/components/dashboard/resume-component';
 import { useTranslations } from '@/lib/i18n';
 
@@ -72,12 +72,6 @@ export const AddSectionDialog: React.FC<AddSectionDialogProps> = ({
       label: t('builder.customSections.sectionTypes.itemListLabel'),
       icon: <ListOrdered className="w-5 h-5" />,
       description: t('builder.customSections.sectionTypes.itemListDescription'),
-    },
-    {
-      type: 'stringList',
-      label: t('builder.customSections.sectionTypes.stringListLabel'),
-      icon: <List className="w-5 h-5" />,
-      description: t('builder.customSections.sectionTypes.stringListDescription'),
     },
   ];
 

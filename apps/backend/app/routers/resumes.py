@@ -14,13 +14,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from app.photo_store import temp_photos
+from app.photo_store import temp_photos, temp_resume_data
 
 from app.config_cache import get_content_language, load_config as _load_config
 from app.database import db
-from app.pdf import render_resume_pdf, PDFRenderError
+from app.pdf import render_resume_pdf, render_resume_page_images, PDFRenderError
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -40,9 +40,11 @@ from app.schemas import (
     ResumeSummary,
     ResumeUploadResponse,
     RawResume,
+    TemplateSettings,
     UpdateApplicationStatusRequest,
     UpdateCoverLetterRequest,
     UpdateOutreachMessageRequest,
+    UpdateTemplateSettingsRequest,
     UpdateTitleRequest,
     normalize_resume_data,
 )
@@ -67,6 +69,34 @@ from app.services.cover_letter import (
     generate_resume_title,
 )
 from app.prompts import DEFAULT_IMPROVE_PROMPT_ID, IMPROVE_PROMPT_OPTIONS
+
+
+async def _auto_create_tracker_application(
+    *,
+    job_id: str,
+    tailored_resume_id: str,
+    master_resume_id: str,
+    job: dict[str, Any] | None,
+    title: str | None,
+) -> None:
+    """Best-effort: drop an ``applied`` card on the tracker after a tailoring.
+
+    Company/role come from the cached job (zero extra LLM call). Wrapped so a
+    tracker failure can never break the tailoring flow.
+    """
+    try:
+        company = (job or {}).get("company")
+        role = title or (job or {}).get("role")
+        await db.create_application(
+            job_id=job_id,
+            resume_id=tailored_resume_id,
+            master_resume_id=master_resume_id,
+            status="applied",
+            company=company,
+            role=role,
+        )
+    except Exception as e:  # noqa: BLE001 - tracker is non-critical
+        logger.warning("Failed to auto-create tracker application: %s", e)
 
 
 def _get_default_prompt_id() -> str:
@@ -98,8 +128,21 @@ def _normalize_payload(value: Any) -> Any:
 
 
 def _hash_improved_data(data: dict[str, Any]) -> str:
-    """Hash canonicalized improved data for preview/confirm validation."""
-    normalized = _normalize_payload(data)
+    """Hash canonicalized improved data for preview/confirm validation.
+
+    Canonicalize through ``ResumeData`` first so a payload that merely omits
+    optional fields (which the schema defaults) hashes identically to its
+    schema-complete form. Without this, ``improve/preview`` (which hashes the
+    raw ``improved_data`` dict) and ``improve/confirm`` (which hashes the
+    ``ResumeData`` round-trip, ``request.improved_data.model_dump()``) disagree
+    for any stored resume whose ``processed_data`` is not schema-complete, and a
+    valid tailoring is rejected with 400 ("preview hash mismatch").
+    """
+    try:
+        canonical: dict[str, Any] = ResumeData.model_validate(data).model_dump()
+    except ValidationError:
+        canonical = data  # not a full resume payload; hash as-is
+    normalized = _normalize_payload(canonical)
     serialized = json.dumps(
         normalized,
         sort_keys=True,
@@ -195,7 +238,7 @@ def _restore_original_dates(
 
     result = copy.deepcopy(improved_data)
 
-    for section_key in ("workExperience", "education", "personalProjects"):
+    for section_key in ("workExperience", "research", "education", "personalProjects"):
         orig_entries = original_data.get(section_key, [])
         result_entries = result.get(section_key, [])
         for idx, orig_entry in enumerate(orig_entries):
@@ -307,7 +350,68 @@ def _preserve_original_skills(
             logger.info("Restored %d dropped items in additional.%s", restored, field)
         result_additional[field] = current_items
 
+    _preserve_original_skill_categories(orig_additional, result_additional)
+
     return result
+
+
+def _preserve_original_skill_categories(
+    orig_additional: dict[str, Any],
+    result_additional: dict[str, Any],
+) -> None:
+    """Restore any categorized skills dropped by the LLM.
+
+    Mirrors the flat-list safety net: no original skill in
+    ``additional.skillCategories`` is ever lost. If the LLM dropped the field
+    entirely the originals are restored wholesale; otherwise dropped skills are
+    appended back into their original category (matched by name).
+    """
+    orig_categories = orig_additional.get("skillCategories", [])
+    if not isinstance(orig_categories, list) or not orig_categories:
+        return
+
+    result_categories = result_additional.get("skillCategories", [])
+    if not isinstance(result_categories, list) or not result_categories:
+        result_additional["skillCategories"] = copy.deepcopy(orig_categories)
+        logger.info("Restored dropped additional.skillCategories")
+        return
+
+    # Index result categories by case-insensitive name.
+    result_by_name: dict[str, dict[str, Any]] = {}
+    for cat in result_categories:
+        if isinstance(cat, dict):
+            result_by_name[str(cat.get("name", "")).casefold()] = cat
+
+    restored = 0
+    for orig_cat in orig_categories:
+        if not isinstance(orig_cat, dict):
+            continue
+        orig_skills = orig_cat.get("skills", [])
+        if not isinstance(orig_skills, list) or not orig_skills:
+            continue
+
+        name_key = str(orig_cat.get("name", "")).casefold()
+        target = result_by_name.get(name_key)
+        if target is None:
+            # Whole category dropped — restore it.
+            result_categories.append(copy.deepcopy(orig_cat))
+            result_by_name[name_key] = result_categories[-1]
+            restored += len(orig_skills)
+            continue
+
+        current_skills = target.get("skills", [])
+        if not isinstance(current_skills, list):
+            current_skills = []
+        current_lower = {s.casefold() for s in current_skills if isinstance(s, str)}
+        for skill in orig_skills:
+            if isinstance(skill, str) and skill.casefold() not in current_lower:
+                current_skills.append(skill)
+                current_lower.add(skill.casefold())
+                restored += 1
+        target["skills"] = current_skills
+
+    if restored:
+        logger.info("Restored %d dropped categorized skills", restored)
 
 
 def _protect_custom_sections(
@@ -536,15 +640,30 @@ class PdfDownloadRequest(BaseModel):
     section_spacing: int = 3
     item_spacing: int = 2
     line_height: int = 3
-    font_size: int = 3
+    font_size: int = 5
     header_scale: int = 3
     header_font: str = "serif"
     body_font: str = "sans-serif"
     compact_mode: bool = False
     show_contact_icons: bool = False
+    show_photo: bool = True
     accent_color: str = "blue"
+    compact_project_links: bool = False
+    # Extra space (px) between the sidebar contact links and the sections after
+    # them (Modern Sidebar / Modern Sidebar ATS templates).
+    photo_links_gap: int = 0
+    # Sidebar (right column) overrides — Compact Sidebar template.
+    sidebar_section_spacing: int = 3
+    sidebar_item_spacing: int = 2
+    sidebar_line_height: int = 3
+    sidebar_font_size: int = 5
+    sidebar_header_scale: int = 3
     lang: str | None = None
     photo_url: str | None = None
+    # Live (possibly unsaved) resume content. When present, the render uses this
+    # instead of the DB copy so the output reflects the user's current edits and
+    # matches the server-rendered preview exactly.
+    resume_data: dict[str, Any] | None = None
 
 
 ALLOWED_TYPES = {
@@ -612,7 +731,7 @@ async def upload_resume(file: UploadFile = File(...)) -> ResumeUploadResponse:
     # Try to parse to structured JSON (optional, may fail if LLM not configured)
     try:
         processed_data = await parse_resume_to_json(markdown_content)
-        db.update_resume(
+        await db.update_resume(
             resume["resume_id"],
             {
                 "processed_data": processed_data,
@@ -624,7 +743,7 @@ async def upload_resume(file: UploadFile = File(...)) -> ResumeUploadResponse:
     except Exception as e:
         # LLM parsing failed, update status to failed
         logger.warning(f"Resume parsing to JSON failed for {file.filename}: {e}")
-        db.update_resume(resume["resume_id"], {"processing_status": "failed"})
+        await db.update_resume(resume["resume_id"], {"processing_status": "failed"})
         resume["processing_status"] = "failed"
 
     # Return accurate status to client (API-001 fix)
@@ -649,7 +768,7 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
     plus cover letter and outreach message if they exist.
     Applies lazy migration for section metadata if needed.
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
 
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
@@ -677,6 +796,14 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
         ResumeData.model_validate(processed_data) if processed_data else None
     )
 
+    template_settings: TemplateSettings | None = None
+    stored_template_settings = resume.get("template_settings")
+    if stored_template_settings:
+        try:
+            template_settings = TemplateSettings.model_validate(stored_template_settings)
+        except Exception:
+            logger.warning("Discarding invalid stored template_settings for resume %s", resume_id)
+
     return ResumeFetchResponse(
         request_id=str(uuid4()),
         data=ResumeFetchData(
@@ -687,6 +814,7 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
             outreach_message=resume.get("outreach_message"),
             parent_id=resume.get("parent_id"),
             title=resume.get("title"),
+            template_settings=template_settings,
         ),
     )
 
@@ -694,7 +822,7 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
 @router.get("/list", response_model=ResumeListResponse)
 async def list_resumes(include_master: bool = Query(False)) -> ResumeListResponse:
     """List resumes, optionally including the master resume."""
-    resumes = db.list_resumes()
+    resumes = await db.list_resumes()
     if not include_master:
         resumes = [resume for resume in resumes if not resume.get("is_master", False)]
 
@@ -731,11 +859,11 @@ async def improve_resume_preview_endpoint(
 
     The response includes resume_preview data but leaves resume_id null.
     """
-    resume = db.get_resume(request.resume_id)
+    resume = await db.get_resume(request.resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    job = db.get_job(request.job_id)
+    job = await db.get_job(request.job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job description not found")
 
@@ -754,17 +882,23 @@ async def improve_resume_preview_endpoint(
                 prompt_id=prompt_id,
                 stage_ref=stage_ref,
             ),
-            timeout=240.0,  # 4-minute hard limit
+            timeout=settings.request_timeout_seconds,
         )
     except asyncio.TimeoutError:
         logger.error(
-            "Improve preview timed out after 240s for resume %s / job %s",
+            "Improve preview timed out after %ss for resume %s / job %s",
+            settings.request_timeout_seconds,
             request.resume_id,
             request.job_id,
         )
         raise HTTPException(
             status_code=504,
-            detail="Resume tailoring timed out. Please try again with a shorter job description or a simpler prompt.",
+            detail=(
+                f"Resume tailoring timed out after {settings.request_timeout_seconds}s. "
+                "If you are running a local LLM, raise REQUEST_TIMEOUT_SECONDS (and the "
+                "matching frontend NEXT_PUBLIC_REQUEST_TIMEOUT_MS); otherwise try a shorter "
+                "job description or a simpler prompt."
+            ),
         )
     except Exception as e:
         _raise_improve_error("preview", stage_ref[0], e, detail)
@@ -787,10 +921,25 @@ async def _improve_preview_flow(
     if not job_keywords or job_keywords_hash != content_hash:
         job_keywords = await extract_job_keywords(job["content"])
         # Cache extracted keywords with a content hash for basic invalidation.
+        # Also surface company/role to the job's top level so the tracker's
+        # auto-create-on-confirm path can read them without an extra LLM call.
+        cache_updates: dict[str, Any] = {
+            "job_keywords": job_keywords,
+            "job_keywords_hash": content_hash,
+        }
+        # LLM output isn't guaranteed to be a string — guard before .strip().
+        raw_company = job_keywords.get("company")
+        raw_role = job_keywords.get("role")
+        company = raw_company.strip() if isinstance(raw_company, str) else ""
+        role = raw_role.strip() if isinstance(raw_role, str) else ""
+        if company:
+            cache_updates["company"] = company
+        if role:
+            cache_updates["role"] = role
         try:
-            updated_job = db.update_job(
+            updated_job = await db.update_job(
                 request.job_id,
-                {"job_keywords": job_keywords, "job_keywords_hash": content_hash},
+                cache_updates,
             )
             if not updated_job:
                 logger.warning(
@@ -909,7 +1058,7 @@ async def _improve_preview_flow(
     refinement_successful = False
     try:
         # Get master resume for alignment validation
-        master_resume = db.get_master_resume()
+        master_resume = await db.get_master_resume()
         master_data = (
             _get_original_resume_data(master_resume)
             if master_resume
@@ -996,7 +1145,7 @@ async def _improve_preview_flow(
     preview_hashes[prompt_id] = preview_hash
     # NOTE: preview_hashes updates are last-write-wins; concurrent previews can race.
     try:
-        updated_job = db.update_job(
+        updated_job = await db.update_job(
             request.job_id,
             {
                 "preview_hash": preview_hash,
@@ -1055,11 +1204,11 @@ async def improve_resume_confirm_endpoint(
     request: ImproveResumeConfirmRequest,
 ) -> ImproveResumeResponse:
     """Confirm and persist a tailored resume."""
-    resume = db.get_resume(request.resume_id)
+    resume = await db.get_resume(request.resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    job = db.get_job(request.job_id)
+    job = await db.get_job(request.job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job description not found")
 
@@ -1159,7 +1308,7 @@ async def improve_resume_confirm_endpoint(
         response_warnings.extend(aux_warnings)
 
         stage = "create_resume"
-        tailored_resume = db.create_resume(
+        tailored_resume = await db.create_resume(
             content=improved_text,
             content_type="json",
             filename=f"tailored_{resume.get('filename', 'resume')}",
@@ -1175,11 +1324,19 @@ async def improve_resume_confirm_endpoint(
         improvements_payload = [imp.model_dump() for imp in request.improvements]
         stage = "create_improvement"
         request_id = str(uuid4())
-        db.create_improvement(
+        await db.create_improvement(
             original_resume_id=request.resume_id,
             tailored_resume_id=tailored_resume["resume_id"],
             job_id=request.job_id,
             improvements=improvements_payload,
+        )
+
+        await _auto_create_tracker_application(
+            job_id=request.job_id,
+            tailored_resume_id=tailored_resume["resume_id"],
+            master_resume_id=request.resume_id,
+            job=job,
+            title=title,
         )
 
         return ImproveResumeResponse(
@@ -1217,12 +1374,12 @@ async def improve_resume_endpoint(
     Persists the tailored resume and returns a non-null resume_id.
     """
     # Fetch resume
-    resume = db.get_resume(request.resume_id)
+    resume = await db.get_resume(request.resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
     # Fetch job description
-    job = db.get_job(request.job_id)
+    job = await db.get_job(request.job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job description not found")
 
@@ -1309,7 +1466,7 @@ async def improve_resume_endpoint(
         refinement_successful = False
         try:
             # Get master resume for alignment validation
-            master_resume = db.get_master_resume()
+            master_resume = await db.get_master_resume()
             master_data = (
                 _get_original_resume_data(master_resume)
                 if master_resume
@@ -1389,7 +1546,7 @@ async def improve_resume_endpoint(
         response_warnings.extend(aux_warnings)
 
         # Store the tailored resume with cover letter, outreach message, and title
-        tailored_resume = db.create_resume(
+        tailored_resume = await db.create_resume(
             content=improved_text,
             content_type="json",
             filename=f"tailored_{resume.get('filename', 'resume')}",
@@ -1404,11 +1561,19 @@ async def improve_resume_endpoint(
 
         # Store improvement record
         request_id = str(uuid4())
-        db.create_improvement(
+        await db.create_improvement(
             original_resume_id=request.resume_id,
             tailored_resume_id=tailored_resume["resume_id"],
             job_id=request.job_id,
             improvements=improvements,
+        )
+
+        await _auto_create_tracker_application(
+            job_id=request.job_id,
+            tailored_resume_id=tailored_resume["resume_id"],
+            master_resume_id=request.resume_id,
+            job=job,
+            title=title,
         )
 
         return ImproveResumeResponse(
@@ -1452,14 +1617,14 @@ async def update_resume_endpoint(
     resume_id: str, resume_data: ResumeData
 ) -> ResumeFetchResponse:
     """Update a resume with new structured data."""
-    existing = db.get_resume(resume_id)
+    existing = await db.get_resume(resume_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Resume not found")
 
     updated_data = resume_data.model_dump()
     updated_content = json.dumps(updated_data, indent=2)
 
-    updated = db.update_resume(
+    updated = await db.update_resume(
         resume_id,
         {
             "content": updated_content,
@@ -1527,6 +1692,83 @@ def _photo_uuid_to_url(photo_uuid: str) -> str:
     return f"http://127.0.0.1:{settings.port}/api/v1/resumes/tmp-photo/{photo_uuid}"
 
 
+@router.get("/preview-data/{data_id}")
+async def serve_preview_data(data_id: str) -> Response:
+    """Serve transiently-stored resume data by UUID for headless rendering.
+
+    The entry is NOT deleted here; the preview/PDF endpoint's finally block
+    removes it so the headless browser can re-fetch it if needed during a render.
+    """
+    data = temp_resume_data.get(data_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Preview data not found or expired")
+    return Response(content=json.dumps(data), media_type="application/json")
+
+
+def _store_temp_resume_data(resume_data: dict[str, Any]) -> str:
+    """Store live resume JSON in temp_resume_data and return the serving UUID."""
+    data_id = str(uuid4())
+    temp_resume_data[data_id] = resume_data
+    return data_id
+
+
+def _resume_data_id_to_url(data_id: str) -> str:
+    return f"http://127.0.0.1:{settings.port}/api/v1/resumes/preview-data/{data_id}"
+
+
+def _build_settings_params(body: PdfDownloadRequest) -> str:
+    """Build the template-settings query string shared by the PDF and preview routes."""
+    params = (
+        f"template={body.template}"
+        f"&pageSize={body.page_size}"
+        f"&marginTop={body.margin_top}"
+        f"&marginBottom={body.margin_bottom}"
+        f"&marginLeft={body.margin_left}"
+        f"&marginRight={body.margin_right}"
+        f"&sectionSpacing={body.section_spacing}"
+        f"&itemSpacing={body.item_spacing}"
+        f"&lineHeight={body.line_height}"
+        f"&fontSize={body.font_size}"
+        f"&headerScale={body.header_scale}"
+        f"&headerFont={body.header_font}"
+        f"&bodyFont={body.body_font}"
+        f"&compactMode={str(body.compact_mode).lower()}"
+        f"&showContactIcons={str(body.show_contact_icons).lower()}"
+        f"&showPhoto={str(body.show_photo).lower()}"
+        f"&accentColor={body.accent_color}"
+        f"&compactProjectLinks={str(body.compact_project_links).lower()}"
+        f"&photoLinksGap={body.photo_links_gap}"
+        f"&sidebarSectionSpacing={body.sidebar_section_spacing}"
+        f"&sidebarItemSpacing={body.sidebar_item_spacing}"
+        f"&sidebarLineHeight={body.sidebar_line_height}"
+        f"&sidebarFontSize={body.sidebar_font_size}"
+        f"&sidebarHeaderScale={body.sidebar_header_scale}"
+    )
+    if body.lang:
+        params = f"{params}&lang={body.lang}"
+    return params
+
+
+def _build_resume_print_url(
+    resume_id: str,
+    body: PdfDownloadRequest,
+    photo_uuid: str | None,
+    data_id: str | None,
+) -> str:
+    """Build the print-route URL the headless browser renders.
+
+    When `data_id` is set, render the transient (live, possibly unsaved) data via
+    the shared `/print/resumes/preview` route; otherwise render the DB-backed
+    `/print/resumes/{id}` route.
+    """
+    params = _build_settings_params(body)
+    if photo_uuid:
+        params = f"{params}&photoUrl={_photo_uuid_to_url(photo_uuid)}"
+    if data_id:
+        return f"{settings.frontend_base_url}/print/resumes/preview?dataId={data_id}&{params}"
+    return f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
+
+
 @router.post("/{resume_id}/pdf")
 async def download_resume_pdf_post(
     resume_id: str,
@@ -1535,57 +1777,76 @@ async def download_resume_pdf_post(
     """Generate a PDF for a resume using headless Chromium (POST variant).
 
     Accepts template settings in the request body to avoid URL length limits
-    when a profile photo (base64) is included.
+    when a profile photo (base64) is included. When `resume_data` is provided the
+    PDF is rendered from those live edits (matching the preview); otherwise it
+    falls back to the saved DB copy.
     """
-    resume = db.get_resume(resume_id)
-    if not resume:
-        raise HTTPException(status_code=404, detail="Resume not found")
+    if body.resume_data is None:
+        resume = db.get_resume(resume_id)
+        if not resume:
+            raise HTTPException(status_code=404, detail="Resume not found")
 
     photo_uuid: str | None = None
     if body.photo_url:
         photo_uuid = _store_temp_photo(body.photo_url)
+    data_id: str | None = None
+    if body.resume_data is not None:
+        data_id = _store_temp_resume_data(body.resume_data)
 
     try:
-        params = (
-            f"template={body.template}"
-            f"&pageSize={body.page_size}"
-            f"&marginTop={body.margin_top}"
-            f"&marginBottom={body.margin_bottom}"
-            f"&marginLeft={body.margin_left}"
-            f"&marginRight={body.margin_right}"
-            f"&sectionSpacing={body.section_spacing}"
-            f"&itemSpacing={body.item_spacing}"
-            f"&lineHeight={body.line_height}"
-            f"&fontSize={body.font_size}"
-            f"&headerScale={body.header_scale}"
-            f"&headerFont={body.header_font}"
-            f"&bodyFont={body.body_font}"
-            f"&compactMode={str(body.compact_mode).lower()}"
-            f"&showContactIcons={str(body.show_contact_icons).lower()}"
-            f"&accentColor={body.accent_color}"
-        )
-        if body.lang:
-            params = f"{params}&lang={body.lang}"
-        if photo_uuid:
-            params = f"{params}&photoUrl={_photo_uuid_to_url(photo_uuid)}"
-
-        url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
-        pdf_margins = {
-            "top": body.margin_top,
-            "right": body.margin_right,
-            "bottom": body.margin_bottom,
-            "left": body.margin_left,
-        }
+        url = _build_resume_print_url(resume_id, body, photo_uuid, data_id)
+        # Margins are baked into each page's HTML via PageContainer's inset
+        # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+        pdf_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
         try:
-            pdf_bytes = await render_resume_pdf(url, body.page_size, margins=pdf_margins)
+            pdf_bytes = await render_resume_pdf(
+                url, body.page_size, margins=pdf_margins, wait_for_pagination=True
+            )
         except PDFRenderError as e:
             raise HTTPException(status_code=503, detail=str(e))
     finally:
         if photo_uuid:
             temp_photos.pop(photo_uuid, None)
+        if data_id:
+            temp_resume_data.pop(data_id, None)
 
     headers = {"Content-Disposition": f'attachment; filename="resume_{resume_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
+@router.post("/{resume_id}/preview-images")
+async def preview_resume_images(resume_id: str, body: PdfDownloadRequest) -> dict[str, Any]:
+    """Render the live resume content to one PNG per page via headless Chromium.
+
+    Powers the server-rendered preview: the preview displays the exact Chromium
+    layout that produces the downloaded PDF, so the two match page-for-page in
+    any browser. Renders from the live `resume_data` (not the DB) so unsaved
+    edits appear immediately.
+    """
+    if body.resume_data is None:
+        raise HTTPException(status_code=400, detail="resume_data is required for preview")
+
+    photo_uuid: str | None = None
+    if body.photo_url:
+        photo_uuid = _store_temp_photo(body.photo_url)
+    data_id = _store_temp_resume_data(body.resume_data)
+
+    try:
+        url = _build_resume_print_url(resume_id, body, photo_uuid, data_id)
+        try:
+            images = await render_resume_page_images(url)
+        except PDFRenderError as e:
+            logger.error(f"Preview render failed for {resume_id}: {e}")
+            raise HTTPException(
+                status_code=503, detail="Preview rendering failed. Please try again."
+            )
+    finally:
+        if photo_uuid:
+            temp_photos.pop(photo_uuid, None)
+        temp_resume_data.pop(data_id, None)
+
+    pages = [base64.b64encode(img).decode("ascii") for img in images]
+    return {"pages": pages, "count": len(pages)}
 
 
 @router.get("/{resume_id}/pdf")
@@ -1600,20 +1861,28 @@ async def download_resume_pdf(
     sectionSpacing: int = Query(3, ge=1, le=5),
     itemSpacing: int = Query(2, ge=1, le=5),
     lineHeight: int = Query(3, ge=1, le=5),
-    fontSize: int = Query(3, ge=1, le=5),
+    fontSize: int = Query(5, ge=1, le=9),
     headerScale: int = Query(3, ge=1, le=5),
     headerFont: str = Query("serif", pattern="^(serif|sans-serif|mono)$"),
     bodyFont: str = Query("sans-serif", pattern="^(serif|sans-serif|mono)$"),
     compactMode: bool = Query(False),
     showContactIcons: bool = Query(False),
+    showPhoto: bool = Query(True),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
+    compactProjectLinks: bool = Query(False),
+    photoLinksGap: int = Query(0, ge=0, le=40),
+    sidebarSectionSpacing: int = Query(3, ge=1, le=5),
+    sidebarItemSpacing: int = Query(2, ge=1, le=5),
+    sidebarLineHeight: int = Query(3, ge=1, le=5),
+    sidebarFontSize: int = Query(5, ge=1, le=9),
+    sidebarHeaderScale: int = Query(3, ge=1, le=5),
     lang: str | None = Query(None, pattern="^[a-z]{2}(-[A-Z]{2})?$"),
 ) -> Response:
     """Generate a PDF for a resume using headless Chromium (no-photo fallback).
 
     Used as a direct-link fallback when the primary POST download fails.
     Accepts template settings for customization:
-    - template: swiss-single, swiss-two-column, modern, or modern-two-column
+    - template: swiss-single, swiss-two-column, modern, modern-two-column, latex, clean, or vivid
     - pageSize: A4 or LETTER
     - marginTop/Bottom/Left/Right: page margins in mm (5-25)
     - sectionSpacing: gap between sections (1-5)
@@ -1625,9 +1894,11 @@ async def download_resume_pdf(
     - bodyFont: serif, sans-serif, or mono
     - compactMode: enable tighter spacing
     - showContactIcons: show icons in contact info
+    - compactProjectLinks: show project links as short labels (Compact Sidebar)
+    - photoLinksGap: extra space (px) below sidebar contact links (Modern Sidebar templates)
     - lang: locale used for print page translations
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -1648,19 +1919,23 @@ async def download_resume_pdf(
         f"&bodyFont={bodyFont}"
         f"&compactMode={str(compactMode).lower()}"
         f"&showContactIcons={str(showContactIcons).lower()}"
+        f"&showPhoto={str(showPhoto).lower()}"
         f"&accentColor={accentColor}"
+        f"&compactProjectLinks={str(compactProjectLinks).lower()}"
+        f"&photoLinksGap={photoLinksGap}"
+        f"&sidebarSectionSpacing={sidebarSectionSpacing}"
+        f"&sidebarItemSpacing={sidebarItemSpacing}"
+        f"&sidebarLineHeight={sidebarLineHeight}"
+        f"&sidebarFontSize={sidebarFontSize}"
+        f"&sidebarHeaderScale={sidebarHeaderScale}"
     )
     if lang:
         params = f"{params}&lang={lang}"
     url = f"{settings.frontend_base_url}/print/resumes/{resume_id}?{params}"
 
-    # Use the exact margins provided; compact mode only affects spacing.
-    pdf_margins = {
-        "top": marginTop,
-        "right": marginRight,
-        "bottom": marginBottom,
-        "left": marginLeft,
-    }
+    # Margins are baked into each page's HTML via PageContainer's inset
+    # (see PrintPaginatedResume), so Playwright applies zero PDF margins.
+    pdf_margins = {"top": 0, "right": 0, "bottom": 0, "left": 0}
 
     # Render PDF with margins applied to every page
     try:
@@ -1672,10 +1947,43 @@ async def download_resume_pdf(
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
 
+@router.post("/{resume_id}/clone")
+async def clone_resume(resume_id: str) -> dict:
+    """Clone a resume by ID.
+
+    Creates a new non-master resume that is an exact copy of the source, with
+    a '(copy)' suffix appended to the title.  The clone is intentionally marked
+    as a regular (non-master) resume and preserves the original's parent_id so
+    tailored resumes remain linked to the correct master.
+    """
+    source = db.get_resume(resume_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    original_title = source.get("title") or ""
+    copy_title = f"{original_title} (copy)".strip() if original_title else "(copy)"
+
+    new_resume = db.create_resume(
+        content=source.get("content", ""),
+        content_type=source.get("content_type", "md"),
+        filename=source.get("filename"),
+        is_master=False,
+        parent_id=source.get("parent_id"),
+        processed_data=copy.deepcopy(source.get("processed_data")),
+        processing_status=source.get("processing_status", "ready"),
+        cover_letter=source.get("cover_letter"),
+        outreach_message=source.get("outreach_message"),
+        title=copy_title,
+        original_markdown=source.get("original_markdown"),
+    )
+
+    return {"resume_id": new_resume["resume_id"], "message": "Resume cloned successfully"}
+
+
 @router.delete("/{resume_id}")
 async def delete_resume(resume_id: str) -> dict:
     """Delete a resume by ID."""
-    if not db.delete_resume(resume_id):
+    if not await db.delete_resume(resume_id):
         raise HTTPException(status_code=404, detail="Resume not found")
 
     return {"message": "Resume deleted successfully"}
@@ -1688,7 +1996,7 @@ async def retry_processing(resume_id: str) -> ResumeUploadResponse:
     Re-runs parse_resume_to_json() on the stored markdown content.
     Works for resumes with processing_status == "failed" or "processing".
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -1707,7 +2015,7 @@ async def retry_processing(resume_id: str) -> ResumeUploadResponse:
 
     try:
         processed_data = await parse_resume_to_json(markdown_content)
-        db.update_resume(
+        await db.update_resume(
             resume_id,
             {
                 "processed_data": processed_data,
@@ -1723,7 +2031,7 @@ async def retry_processing(resume_id: str) -> ResumeUploadResponse:
         )
     except Exception as e:
         logger.warning(f"Retry processing failed for resume {resume_id}: {e}")
-        db.update_resume(resume_id, {"processing_status": "failed"})
+        await db.update_resume(resume_id, {"processing_status": "failed"})
         return ResumeUploadResponse(
             message="Retry processing failed",
             request_id=str(uuid4()),
@@ -1738,11 +2046,11 @@ async def update_cover_letter(
     resume_id: str, request: UpdateCoverLetterRequest
 ) -> dict:
     """Update the cover letter for a resume."""
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    db.update_resume(resume_id, {"cover_letter": request.content})
+    await db.update_resume(resume_id, {"cover_letter": request.content})
     return {"message": "Cover letter updated successfully"}
 
 
@@ -1751,24 +2059,44 @@ async def update_outreach_message(
     resume_id: str, request: UpdateOutreachMessageRequest
 ) -> dict:
     """Update the outreach message for a resume."""
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    db.update_resume(resume_id, {"outreach_message": request.content})
+    await db.update_resume(resume_id, {"outreach_message": request.content})
     return {"message": "Outreach message updated successfully"}
 
 
 @router.patch("/{resume_id}/title")
 async def update_title(resume_id: str, request: UpdateTitleRequest) -> dict:
     """Update the title for a resume."""
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
     title = request.title.strip()[:80]
-    db.update_resume(resume_id, {"title": title})
+    await db.update_resume(resume_id, {"title": title})
     return {"message": "Title updated successfully"}
+
+
+@router.patch("/{resume_id}/template-settings")
+async def update_template_settings(
+    resume_id: str, request: UpdateTemplateSettingsRequest
+) -> dict:
+    """Persist the template/formatting settings for a resume.
+
+    This is the durable source of truth for template choice; the frontend
+    also caches it in localStorage for instant reads, but that cache is only
+    ever a fallback for this record.
+    """
+    resume = await db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    await db.update_resume(
+        resume_id, {"template_settings": request.settings.model_dump()}
+    )
+    return {"message": "Template settings updated successfully"}
 
 
 @router.patch("/{resume_id}/application-status", response_model=ResumeSummary)
@@ -1780,7 +2108,7 @@ async def update_application_status(
     When transitioning to 'applied', stamps applied_at with the current UTC time.
     When transitioning away from 'applied', clears applied_at.
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -1793,9 +2121,9 @@ async def update_application_status(
     elif new_status != "applied":
         updates["applied_at"] = None
 
-    db.update_resume(resume_id, updates)
+    await db.update_resume(resume_id, updates)
 
-    updated = db.get_resume(resume_id) or resume
+    updated = await db.get_resume(resume_id) or resume
     personal_info = (updated.get("processed_data") or {}).get("personalInfo") or {}
     return ResumeSummary(
         resume_id=updated["resume_id"],
@@ -1825,7 +2153,7 @@ async def generate_cover_letter_endpoint(resume_id: str) -> GenerateContentRespo
     - The resume must have an associated job context in the improvements table
     """
     # Get the resume
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -1838,7 +2166,7 @@ async def generate_cover_letter_endpoint(resume_id: str) -> GenerateContentRespo
         )
 
     # Get improvement record to find the job_id
-    improvement = db.get_improvement_by_tailored_resume(resume_id)
+    improvement = await db.get_improvement_by_tailored_resume(resume_id)
     if not improvement:
         raise HTTPException(
             status_code=400,
@@ -1847,7 +2175,7 @@ async def generate_cover_letter_endpoint(resume_id: str) -> GenerateContentRespo
         )
 
     # Get the job description
-    job = db.get_job(improvement["job_id"])
+    job = await db.get_job(improvement["job_id"])
     if not job:
         raise HTTPException(
             status_code=404,
@@ -1878,7 +2206,7 @@ async def generate_cover_letter_endpoint(resume_id: str) -> GenerateContentRespo
         )
 
     # Save to resume record
-    db.update_resume(resume_id, {"cover_letter": cover_letter_content})
+    await db.update_resume(resume_id, {"cover_letter": cover_letter_content})
 
     return GenerateContentResponse(
         content=cover_letter_content,
@@ -1896,7 +2224,7 @@ async def generate_outreach_endpoint(resume_id: str) -> GenerateContentResponse:
     - The resume must have an associated job context in the improvements table
     """
     # Get the resume
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -1909,7 +2237,7 @@ async def generate_outreach_endpoint(resume_id: str) -> GenerateContentResponse:
         )
 
     # Get improvement record to find the job_id
-    improvement = db.get_improvement_by_tailored_resume(resume_id)
+    improvement = await db.get_improvement_by_tailored_resume(resume_id)
     if not improvement:
         raise HTTPException(
             status_code=400,
@@ -1918,7 +2246,7 @@ async def generate_outreach_endpoint(resume_id: str) -> GenerateContentResponse:
         )
 
     # Get the job description
-    job = db.get_job(improvement["job_id"])
+    job = await db.get_job(improvement["job_id"])
     if not job:
         raise HTTPException(
             status_code=404,
@@ -1949,7 +2277,7 @@ async def generate_outreach_endpoint(resume_id: str) -> GenerateContentResponse:
         )
 
     # Save to resume record
-    db.update_resume(resume_id, {"outreach_message": outreach_content})
+    await db.update_resume(resume_id, {"outreach_message": outreach_content})
 
     return GenerateContentResponse(
         content=outreach_content,
@@ -1965,7 +2293,7 @@ async def get_job_description_for_resume(resume_id: str) -> dict:
     to tailor a resume. Only works for tailored resumes (those with parent_id).
     """
     # Get the resume
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -1977,7 +2305,7 @@ async def get_job_description_for_resume(resume_id: str) -> dict:
         )
 
     # Get improvement record to find the job_id
-    improvement = db.get_improvement_by_tailored_resume(resume_id)
+    improvement = await db.get_improvement_by_tailored_resume(resume_id)
     if not improvement:
         raise HTTPException(
             status_code=400,
@@ -1986,7 +2314,7 @@ async def get_job_description_for_resume(resume_id: str) -> dict:
         )
 
     # Get the job description
-    job = db.get_job(improvement["job_id"])
+    job = await db.get_job(improvement["job_id"])
     if not job:
         raise HTTPException(
             status_code=404,
@@ -2034,7 +2362,7 @@ async def download_cover_letter_pdf(
         pageSize: A4 or LETTER
         lang: locale used for print page translations
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
