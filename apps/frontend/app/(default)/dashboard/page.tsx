@@ -3,7 +3,7 @@
 import { SwissGrid } from '@/components/home/swiss-grid';
 import { ResumeUploadDialog } from '@/components/dashboard/resume-upload-dialog';
 import { MasterResumeChoiceDialog } from '@/components/dashboard/master-resume-choice-dialog';
-import { useState, useEffect, useCallback, useRef, type KeyboardEvent } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -24,6 +24,9 @@ import Search from 'lucide-react/dist/esm/icons/search';
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal';
 import Copy from 'lucide-react/dist/esm/icons/copy';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
+import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up';
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down';
+import ChevronsUpDown from 'lucide-react/dist/esm/icons/chevrons-up-down';
 
 import {
   fetchResume,
@@ -37,10 +40,59 @@ import {
   type ResumeListItem,
   type ApplicationStatus,
 } from '@/lib/api/resume';
+import {
+  sortResumes,
+  nextSortState,
+  getRowTitle,
+  type SortKey,
+  type SortState,
+} from '@/lib/utils/resume-sort';
 import { downloadBlobAsFile } from '@/lib/utils/download';
 import { useStatusCache } from '@/lib/context/status-cache';
 
 type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed' | 'loading';
+
+/**
+ * Clickable column header. Defined at module scope (not inside DashboardPage)
+ * so React keeps the same element across sort clicks and the button retains
+ * keyboard focus.
+ */
+function SortableHeader({
+  sortKey,
+  label,
+  sort,
+  onSort,
+  className = '',
+  align = 'left',
+}: {
+  sortKey: SortKey;
+  label: string;
+  sort: SortState;
+  onSort: (key: SortKey) => void;
+  className?: string;
+  align?: 'left' | 'right';
+}) {
+  const isActive = sort.key === sortKey;
+  const Icon = !isActive ? ChevronsUpDown : sort.direction === 'asc' ? ChevronUp : ChevronDown;
+  return (
+    <th
+      className={`font-mono text-xs uppercase px-4 py-3 ${align === 'right' ? 'text-right' : 'text-left'} ${className}`}
+      aria-sort={isActive ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={`inline-flex items-center gap-1 font-mono text-xs uppercase hover:text-blue-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-700 ${
+          align === 'right' ? 'flex-row-reverse' : ''
+        } ${isActive ? 'font-bold' : ''}`}
+        title={`Sort by ${label}`}
+      >
+        {label}
+        <Icon className={`w-3 h-3 shrink-0 ${isActive ? '' : 'text-steel-grey'}`} />
+      </button>
+    </th>
+  );
+}
 
 export default function DashboardPage() {
   const { t, locale } = useTranslations();
@@ -57,6 +109,8 @@ export default function DashboardPage() {
   const [companyFilter, setCompanyFilter] = useState<string>('__all__');
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | '__all__'>('__all__');
   const [isExporting, setIsExporting] = useState(false);
+  // Most-recently-edited first: the default that makes the Last Edited column useful.
+  const [sort, setSort] = useState<SortState>({ key: 'updated', direction: 'desc' });
   const [backupPending, setBackupPending] = useState(false);
   const router = useRouter();
 
@@ -567,6 +621,17 @@ export default function DashboardPage() {
   const filtersActive =
     searchQuery.trim().length > 0 || companyFilter !== '__all__' || statusFilter !== '__all__';
 
+  const titleFallback = t('dashboard.tailoredResume');
+  const sortedResumes = useMemo(
+    () => sortResumes(filteredResumes, sort, titleFallback),
+    // filteredResumes is derived fresh each render; the inputs that actually
+    // change its contents are the source list, the filters, and the sort.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tailoredResumes, searchQuery, companyFilter, statusFilter, sort, titleFallback]
+  );
+
+  const handleSort = (key: SortKey) => setSort((curr) => nextSortState(curr, key));
+
   return (
     <div className="space-y-6">
       {/* Configuration Warning Banner */}
@@ -713,29 +778,34 @@ export default function DashboardPage() {
                 <thead>
                   <tr className="border-b border-black bg-canvas">
                     <th className="w-14 px-4 py-3" />
-                    <th className="font-mono text-xs uppercase px-4 py-3 text-left">Role</th>
-                    <th className="font-mono text-xs uppercase px-4 py-3 text-left">Status</th>
-                    <th className="font-mono text-xs uppercase px-4 py-3 text-left hidden md:table-cell">
-                      Processing
-                    </th>
-                    <th className="font-mono text-xs uppercase px-4 py-3 text-right hidden lg:table-cell whitespace-nowrap">
-                      Last Edited
-                    </th>
+                    <SortableHeader sortKey="role" label="Role" sort={sort} onSort={handleSort} />
+                    <SortableHeader
+                      sortKey="status"
+                      label="Status"
+                      sort={sort}
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      sortKey="processing"
+                      label="Processing"
+                      sort={sort}
+                      onSort={handleSort}
+                      className="hidden md:table-cell"
+                    />
+                    <SortableHeader
+                      sortKey="updated"
+                      label="Last Edited"
+                      sort={sort}
+                      onSort={handleSort}
+                      align="right"
+                      className="hidden lg:table-cell whitespace-nowrap"
+                    />
                     <th className="w-10 px-2 py-3" />
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredResumes.map((resume) => {
-                    const composedTitle =
-                      resume.targetJobTitle && resume.targetCompany
-                        ? `${resume.targetJobTitle} @ ${resume.targetCompany}`
-                        : resume.targetJobTitle || resume.targetCompany || null;
-                    const title =
-                      composedTitle ||
-                      resume.title ||
-                      resume.jobSnippet ||
-                      resume.filename ||
-                      t('dashboard.tailoredResume');
+                  {sortedResumes.map((resume) => {
+                    const title = getRowTitle(resume, titleFallback);
                     const color = cardPalette[hashTitle(title) % cardPalette.length];
                     const monogram = getMonogram(title);
                     const status: ApplicationStatus = resume.application_status ?? 'not_applied';
@@ -851,7 +921,7 @@ export default function DashboardPage() {
                       </tr>
                     );
                   })}
-                  {filtersActive && filteredResumes.length === 0 && (
+                  {filtersActive && sortedResumes.length === 0 && (
                     <tr>
                       <td
                         colSpan={6}
