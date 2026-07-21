@@ -148,6 +148,95 @@ class TestUpdateOutreachMessage:
         assert resp.status_code == 200
 
 
+SAMPLE_TEMPLATE_SETTINGS = {
+    "template": "modern-sidebar",
+    "pageSize": "A4",
+    "margins": {"top": 10, "bottom": 10, "left": 10, "right": 10},
+    "spacing": {"section": 3, "item": 2, "lineHeight": 3},
+    "fontSize": {"base": 5, "headerScale": 3, "headerFont": "serif", "bodyFont": "sans-serif"},
+    "compactMode": False,
+    "showContactIcons": False,
+    "showPhoto": True,
+    "accentColor": "blue",
+    "compactProjectLinks": False,
+    "sidebar": {
+        "spacing": {"section": 3, "item": 2, "lineHeight": 3},
+        "fontSize": {"base": 5, "headerScale": 3},
+    },
+}
+
+
+class TestUpdateTemplateSettings:
+    """PATCH /api/v1/resumes/{resume_id}/template-settings"""
+
+    @patch("app.routers.resumes.db")
+    async def test_update_template_settings(self, mock_db, client, mock_resume_record):
+        mock_db.get_resume.return_value = mock_resume_record
+        mock_db.update_resume.return_value = {
+            **mock_resume_record,
+            "template_settings": SAMPLE_TEMPLATE_SETTINGS,
+        }
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/res-123/template-settings",
+                json={"settings": SAMPLE_TEMPLATE_SETTINGS},
+            )
+        assert resp.status_code == 200
+        mock_db.update_resume.assert_called_once_with(
+            "res-123", {"template_settings": SAMPLE_TEMPLATE_SETTINGS}
+        )
+
+    @patch("app.routers.resumes.db")
+    async def test_update_template_settings_nonexistent_returns_404(self, mock_db, client):
+        mock_db.get_resume.return_value = None
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/nonexistent/template-settings",
+                json={"settings": SAMPLE_TEMPLATE_SETTINGS},
+            )
+        assert resp.status_code == 404
+
+    @patch("app.routers.resumes.db")
+    async def test_update_template_settings_rejects_invalid_template(
+        self, mock_db, client, mock_resume_record
+    ):
+        mock_db.get_resume.return_value = mock_resume_record
+        invalid_settings = {**SAMPLE_TEMPLATE_SETTINGS, "template": "not-a-real-template"}
+        async with client:
+            resp = await client.patch(
+                "/api/v1/resumes/res-123/template-settings",
+                json={"settings": invalid_settings},
+            )
+        assert resp.status_code == 422
+
+    @patch("app.routers.resumes.db")
+    async def test_get_resume_returns_stored_template_settings(
+        self, mock_db, client, mock_resume_record
+    ):
+        mock_db.get_resume.return_value = {
+            **mock_resume_record,
+            "template_settings": SAMPLE_TEMPLATE_SETTINGS,
+        }
+        async with client:
+            resp = await client.get("/api/v1/resumes", params={"resume_id": "res-123"})
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["template_settings"]["template"] == "modern-sidebar"
+
+    @patch("app.routers.resumes.db")
+    async def test_get_resume_discards_corrupt_template_settings(
+        self, mock_db, client, mock_resume_record
+    ):
+        mock_db.get_resume.return_value = {
+            **mock_resume_record,
+            "template_settings": {"template": "swiss-single"},  # missing required fields
+        }
+        async with client:
+            resp = await client.get("/api/v1/resumes", params={"resume_id": "res-123"})
+        assert resp.status_code == 200
+        assert resp.json()["data"]["template_settings"] is None
+
+
 class TestRetryProcessing:
     """POST /api/v1/resumes/{resume_id}/retry-processing"""
 

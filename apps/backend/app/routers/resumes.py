@@ -40,9 +40,11 @@ from app.schemas import (
     ResumeSummary,
     ResumeUploadResponse,
     RawResume,
+    TemplateSettings,
     UpdateApplicationStatusRequest,
     UpdateCoverLetterRequest,
     UpdateOutreachMessageRequest,
+    UpdateTemplateSettingsRequest,
     UpdateTitleRequest,
     normalize_resume_data,
 )
@@ -791,6 +793,14 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
         ResumeData.model_validate(processed_data) if processed_data else None
     )
 
+    template_settings: TemplateSettings | None = None
+    stored_template_settings = resume.get("template_settings")
+    if stored_template_settings:
+        try:
+            template_settings = TemplateSettings.model_validate(stored_template_settings)
+        except Exception:
+            logger.warning("Discarding invalid stored template_settings for resume %s", resume_id)
+
     return ResumeFetchResponse(
         request_id=str(uuid4()),
         data=ResumeFetchData(
@@ -801,6 +811,7 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
             outreach_message=resume.get("outreach_message"),
             parent_id=resume.get("parent_id"),
             title=resume.get("title"),
+            template_settings=template_settings,
         ),
     )
 
@@ -2059,6 +2070,24 @@ async def update_title(resume_id: str, request: UpdateTitleRequest) -> dict:
     title = request.title.strip()[:80]
     await db.update_resume(resume_id, {"title": title})
     return {"message": "Title updated successfully"}
+
+
+@router.patch("/{resume_id}/template-settings")
+async def update_template_settings(
+    resume_id: str, request: UpdateTemplateSettingsRequest
+) -> dict:
+    """Persist the template/formatting settings for a resume.
+
+    This is the durable source of truth for template choice; the frontend
+    also caches it in localStorage for instant reads, but that cache is only
+    ever a fallback for this record.
+    """
+    resume = db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    db.update_resume(resume_id, {"template_settings": request.settings.model_dump()})
+    return {"message": "Template settings updated successfully"}
 
 
 @router.patch("/{resume_id}/application-status", response_model=ResumeSummary)

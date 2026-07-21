@@ -21,6 +21,7 @@ interface ResumeResponse {
     parent_id?: string | null;
     title?: string | null;
     is_master?: boolean;
+    template_settings?: TemplateSettings | null;
   };
 }
 
@@ -363,6 +364,20 @@ export async function renameResume(resumeId: string, title: string): Promise<voi
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to rename resume (status ${res.status}): ${text}`);
+  }
+}
+
+/** Persists the template/formatting settings for a resume server-side. */
+export async function updateTemplateSettings(
+  resumeId: string,
+  settings: TemplateSettings
+): Promise<void> {
+  const res = await apiPatch(`/resumes/${encodeURIComponent(resumeId)}/template-settings`, {
+    settings,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to update template settings (status ${res.status}): ${text}`);
   }
 }
 
