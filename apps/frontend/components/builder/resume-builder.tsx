@@ -43,6 +43,7 @@ import {
   generateOutreachMessage,
   fetchJobDescription,
   adjustTailorHistory,
+  importTailorHistory,
   type ChangeAdjustment,
   type JobKeywordsResponse,
 } from '@/lib/api/resume';
@@ -449,6 +450,38 @@ const ResumeBuilderContent = () => {
     remarksEnabled && remarks.trim().length > 0 ? 'red' : 'green';
   const checklistAccent: 'green' | undefined = checklistDone ? 'green' : undefined;
 
+  /**
+   * One-time adoption of the browser-local tailoring log.
+   *
+   * Before the history moved server-side it lived only in localStorage, which
+   * means those sessions have no server record to write a revert back to — so
+   * they would render as a plain, unexplained read-only list. Pushing them up
+   * once gives them the same controls as new sessions. The server never
+   * overwrites history it already holds, so a failure here is non-fatal: the
+   * tab simply stays read-only.
+   */
+  const adoptLegacyTailorHistory = useCallback(async (id: string) => {
+    if (typeof window === 'undefined') return;
+    let legacy: TailorDiffEntry[] = [];
+    try {
+      const raw = window.localStorage.getItem(tailorDiffKey(id));
+      legacy = raw ? (JSON.parse(raw) as TailorDiffEntry[]) : [];
+    } catch {
+      return;
+    }
+    if (legacy.length === 0) return;
+
+    try {
+      const result = await importTailorHistory(id, legacy);
+      if (result.tailor_history.length > 0) {
+        setTailorDiffHistory(result.tailor_history as TailorDiffEntry[]);
+        setTailorHistoryIsServerBacked(true);
+      }
+    } catch (err) {
+      console.error('Could not adopt local tailoring history:', err);
+    }
+  }, []);
+
   // Warn user before leaving with unsaved changes
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -495,6 +528,12 @@ const ResumeBuilderContent = () => {
           if (data.tailor_history && data.tailor_history.length > 0) {
             setTailorDiffHistory(data.tailor_history as TailorDiffEntry[]);
             setTailorHistoryIsServerBacked(true);
+          } else {
+            // Sessions tailored before the history moved server-side only exist
+            // in this browser. Adopt them once so they get the same editable
+            // controls; the server refuses to overwrite anything it already has,
+            // so this is safe to attempt on every load.
+            void adoptLegacyTailorHistory(resumeId);
           }
           // Prefer processed_resume if available
           if (data.processed_resume) {
@@ -558,7 +597,7 @@ const ResumeBuilderContent = () => {
     };
 
     loadResumeData();
-  }, [improvedPreview, improvedCoverLetter, improvedOutreach, resumeId]);
+  }, [improvedPreview, improvedCoverLetter, improvedOutreach, resumeId, adoptLegacyTailorHistory]);
 
   // Fetch job description when we have a tailored resume
   useEffect(() => {

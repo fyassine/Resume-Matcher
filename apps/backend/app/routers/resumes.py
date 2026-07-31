@@ -42,6 +42,8 @@ from app.schemas import (
     RawResume,
     TailorHistoryAdjustRequest,
     TailorHistoryAdjustResponse,
+    TailorHistoryImportRequest,
+    TailorHistoryImportResponse,
     TailorHistoryChange,
     TailorHistoryEntry,
     TemplateSettings,
@@ -2187,6 +2189,67 @@ async def update_title(resume_id: str, request: UpdateTitleRequest) -> dict:
     title = request.title.strip()[:80]
     await db.update_resume(resume_id, {"title": title})
     return {"message": "Title updated successfully"}
+
+
+@router.post(
+    "/{resume_id}/tailor-history/import",
+    response_model=TailorHistoryImportResponse,
+)
+async def import_tailor_history(
+    resume_id: str, request: TailorHistoryImportRequest
+) -> TailorHistoryImportResponse:
+    """Adopt a browser-local tailoring log so its changes become adjustable.
+
+    Refuses to overwrite history the server already holds — the stored copy is
+    authoritative and carries decision state the browser log does not have. That
+    also makes this safe to call on every builder load.
+    """
+    resume = await db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    existing = resume.get("tailor_history") or []
+    if existing:
+        try:
+            return TailorHistoryImportResponse(
+                request_id=str(uuid4()),
+                imported=False,
+                tailor_history=[
+                    TailorHistoryEntry.model_validate(item) for item in existing
+                ],
+            )
+        except Exception as e:
+            logger.error("Corrupt tailor_history on resume %s: %s", resume_id, e)
+            raise HTTPException(
+                status_code=500,
+                detail="Could not read the tailoring history. Please try again.",
+            )
+
+    if not request.entries:
+        return TailorHistoryImportResponse(
+            request_id=str(uuid4()), imported=False, tailor_history=[]
+        )
+
+    try:
+        await db.update_resume(
+            resume_id,
+            {"tailor_history": [entry.model_dump() for entry in request.entries]},
+        )
+    except Exception as e:
+        logger.error("Failed to import tailor history for resume %s: %s", resume_id, e)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to import the tailoring history. Please try again.",
+        )
+
+    logger.info(
+        "Imported %d browser-local tailoring session(s) for resume %s",
+        len(request.entries),
+        resume_id,
+    )
+    return TailorHistoryImportResponse(
+        request_id=str(uuid4()), imported=True, tailor_history=request.entries
+    )
 
 
 @router.post(

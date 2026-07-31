@@ -667,6 +667,27 @@ class TailorHistoryEntry(BaseModel):
     tailored_at: str
 
 
+class TailorHistoryImportRequest(BaseModel):
+    """Adopt a browser-local tailoring log into the resume record.
+
+    Sessions tailored before the history moved server-side only exist in the
+    builder's ``localStorage``. Importing them once gives those sessions the same
+    editable controls as new ones.
+    """
+
+    entries: list[TailorHistoryEntry] = Field(default_factory=list)
+
+
+class TailorHistoryImportResponse(BaseModel):
+    """Result of importing a browser-local tailoring log."""
+
+    request_id: str
+    imported: bool = Field(
+        description="False when the resume already had server-side history."
+    )
+    tailor_history: list[TailorHistoryEntry] = Field(default_factory=list)
+
+
 class TailorHistoryAdjustRequest(BaseModel):
     """Revisit a past tailoring session's changes from the builder.
 

@@ -588,3 +588,26 @@ export async function adjustTailorHistory(
   }
   return (await res.json()) as TailorHistoryAdjustResult;
 }
+
+/**
+ * Adopt a browser-local tailoring log into the resume record, so sessions from
+ * before the history moved server-side get the same editable controls.
+ *
+ * Safe to call on every load: the server refuses to overwrite history it already
+ * holds (its copy carries decision state the browser log lacks) and reports
+ * `imported: false` in that case.
+ */
+export async function importTailorHistory(
+  resumeId: string,
+  entries: TailorHistoryEntry[]
+): Promise<{ imported: boolean; tailor_history: TailorHistoryEntry[] }> {
+  const res = await apiPost(
+    `/resumes/${encodeURIComponent(normalizeResumeId(resumeId))}/tailor-history/import`,
+    { entries }
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to import tailoring history (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as { imported: boolean; tailor_history: TailorHistoryEntry[] };
+}

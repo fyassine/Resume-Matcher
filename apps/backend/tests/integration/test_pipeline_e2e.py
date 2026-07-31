@@ -978,3 +978,143 @@ class TestTailorHistoryAdjust:
 
         after = await isolated_db.get_resume(tailored_id)
         assert after["processed_data"]["summary"] == stored["processed_data"]["summary"]
+
+
+class TestTailorHistoryImport:
+    """Adopting a browser-local tailoring log into the resume record.
+
+    Sessions tailored before the history moved server-side live only in the
+    builder's localStorage. Importing them is what gives those sessions the
+    same editable controls as new ones — and it must never overwrite the
+    server's own copy, which carries decision state the browser log lacks.
+    """
+
+    LEGACY_ENTRY = {
+        "diff_summary": {
+            "total_changes": 1,
+            "skills_added": 1,
+            "skills_removed": 0,
+            "descriptions_modified": 0,
+            "certifications_added": 0,
+            "high_risk_changes": 1,
+        },
+        "detailed_changes": [
+            {
+                "field_path": "additional.technicalSkills",
+                "field_type": "skill",
+                "change_type": "added",
+                "new_value": "Kubernetes",
+                "confidence": "high",
+            }
+        ],
+        "tailored_at": "2026-07-01T09:00:00+00:00",
+    }
+
+    async def test_import_adopts_a_local_log(self, isolated_db, sample_resume):
+        resume_id = (await _upload_resume(isolated_db, sample_resume)).json()["resume_id"]
+        assert (await isolated_db.get_resume(resume_id))["tailor_history"] == []
+
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{resume_id}/tailor-history/import",
+                json={"entries": [self.LEGACY_ENTRY]},
+            )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["imported"] is True
+
+        stored = (await isolated_db.get_resume(resume_id))["tailor_history"]
+        assert len(stored) == 1
+        # Legacy records carry no decision state; they default to "applied".
+        change = stored[0]["detailed_changes"][0]
+        assert change["accepted"] is True
+        assert change["edited_value"] is None
+
+    async def test_import_never_overwrites_server_history(
+        self, isolated_db, sample_resume
+    ):
+        """The stored copy wins — it holds decisions the browser log doesn't."""
+        helper = TestTailorHistoryAdjust()
+        tailored_id = await helper._tailored_resume(isolated_db, sample_resume)
+        before = (await isolated_db.get_resume(tailored_id))["tailor_history"]
+        assert len(before) == 1
+
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{tailored_id}/tailor-history/import",
+                json={"entries": [self.LEGACY_ENTRY]},
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["imported"] is False
+
+        after = (await isolated_db.get_resume(tailored_id))["tailor_history"]
+        assert after == before
+
+    async def test_import_is_idempotent(self, isolated_db, sample_resume):
+        """The builder attempts this on every load, so twice must equal once."""
+        resume_id = (await _upload_resume(isolated_db, sample_resume)).json()["resume_id"]
+
+        async with _new_client() as client:
+            first = await client.post(
+                f"/api/v1/resumes/{resume_id}/tailor-history/import",
+                json={"entries": [self.LEGACY_ENTRY]},
+            )
+            second = await client.post(
+                f"/api/v1/resumes/{resume_id}/tailor-history/import",
+                json={"entries": [self.LEGACY_ENTRY]},
+            )
+        assert first.json()["imported"] is True
+        assert second.json()["imported"] is False
+        assert len((await isolated_db.get_resume(resume_id))["tailor_history"]) == 1
+
+    async def test_empty_import_is_a_no_op(self, isolated_db, sample_resume):
+        resume_id = (await _upload_resume(isolated_db, sample_resume)).json()["resume_id"]
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{resume_id}/tailor-history/import",
+                json={"entries": []},
+            )
+        assert resp.status_code == 200
+        assert resp.json()["imported"] is False
+        assert (await isolated_db.get_resume(resume_id))["tailor_history"] == []
+
+    async def test_import_unknown_resume_is_404(self, isolated_db):
+        async with _new_client() as client:
+            resp = await client.post(
+                "/api/v1/resumes/nope/tailor-history/import",
+                json={"entries": [self.LEGACY_ENTRY]},
+            )
+        assert resp.status_code == 404
+
+    async def test_imported_session_can_then_be_adjusted(
+        self, isolated_db, sample_resume
+    ):
+        """The point of importing: an old session becomes revertable."""
+        resume_id = (await _upload_resume(isolated_db, sample_resume)).json()["resume_id"]
+        # Give the resume the skill the legacy session claims to have added.
+        data = copy.deepcopy(sample_resume)
+        data["additional"]["technicalSkills"] = [
+            *sample_resume["additional"]["technicalSkills"],
+            "Kubernetes",
+        ]
+        await isolated_db.update_resume(resume_id, {"processed_data": data})
+
+        async with _new_client() as client:
+            await client.post(
+                f"/api/v1/resumes/{resume_id}/tailor-history/import",
+                json={"entries": [self.LEGACY_ENTRY]},
+            )
+            changes = (await isolated_db.get_resume(resume_id))["tailor_history"][0][
+                "detailed_changes"
+            ]
+            resp = await client.post(
+                f"/api/v1/resumes/{resume_id}/tailor-history/adjust",
+                json={
+                    "entry_index": 0,
+                    "resume_data": data,
+                    "adjustments": [{**changes[0], "index": 0, "accepted": False}],
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        after = await isolated_db.get_resume(resume_id)
+        assert "Kubernetes" not in after["processed_data"]["additional"]["technicalSkills"]
