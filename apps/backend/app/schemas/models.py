@@ -5,7 +5,7 @@ import re
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _TEXT_VALUE_KEYS = (
     "text",
@@ -139,6 +139,7 @@ class Experience(BaseModel):
     """Work experience entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     title: str = ""
     company: str = ""
     location: str | None = None
@@ -157,6 +158,7 @@ class Education(BaseModel):
     """Education entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     institution: str = ""
     degree: str = ""
     years: str = ""
@@ -172,6 +174,7 @@ class Project(BaseModel):
     """Personal project entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     name: str = ""
     role: str = ""
     years: str = ""
@@ -189,6 +192,7 @@ class Hobby(BaseModel):
     """Hobby entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     name: str = ""
     where: str | None = None
     years: str = ""
@@ -200,10 +204,23 @@ class Hobby(BaseModel):
         return _coerce_string_list(value)
 
 
+class SkillCategory(BaseModel):
+    """A named group of skills (e.g. 'Machine Learning')."""
+
+    name: str = ""
+    skills: list[str] = Field(default_factory=list)
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _normalize_skills(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
+
 class AdditionalInfo(BaseModel):
     """Additional information section."""
 
     technicalSkills: list[str] = Field(default_factory=list)
+    skillCategories: list[SkillCategory] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     certificationsTraining: list[str] = Field(default_factory=list)
     awards: list[str] = Field(default_factory=list)
@@ -231,12 +248,14 @@ class SectionMeta(BaseModel):
     isDefault: bool = True  # True for built-in sections
     isVisible: bool = True  # Whether to show in resume
     order: int = 0  # Display order (0 = first after personalInfo)
+    column: Literal["main", "sidebar"] | None = None  # Two-column templates; None = template default
 
 
 class CustomSectionItem(BaseModel):
     """Generic item for custom item-based sections."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     title: str = ""  # Primary title
     subtitle: str | None = None  # Secondary info (company, institution, etc.)
     location: str | None = None
@@ -315,13 +334,22 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "order": 2,
     },
     {
+        "id": "research",
+        "key": "research",
+        "displayName": "Research",
+        "sectionType": SectionType.ITEM_LIST,
+        "isDefault": True,
+        "isVisible": True,
+        "order": 3,
+    },
+    {
         "id": "education",
         "key": "education",
         "displayName": "Education",
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 3,
+        "order": 4,
     },
     {
         "id": "personalProjects",
@@ -330,7 +358,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.ITEM_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 4,
+        "order": 5,
     },
     {
         "id": "additional",
@@ -339,7 +367,7 @@ DEFAULT_SECTION_META: list[dict[str, Any]] = [
         "sectionType": SectionType.STRING_LIST,
         "isDefault": True,
         "isVisible": True,
-        "order": 5,
+        "order": 6,
     },
 ]
 
@@ -366,6 +394,7 @@ class ResumeData(BaseModel):
     personalInfo: PersonalInfo = Field(default_factory=PersonalInfo)
     summary: str = ""
     workExperience: list[Experience] = Field(default_factory=list)
+    research: list[Experience] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     personalProjects: list[Project] = Field(default_factory=list)
     hobbies: list[Hobby] = Field(default_factory=list)
@@ -379,6 +408,32 @@ class ResumeData(BaseModel):
     @classmethod
     def _normalize_summary(cls, value: Any) -> str:
         return _coerce_text(value)
+
+
+def assign_unique_entry_ids(data: ResumeData) -> None:
+    """Give every list entry a unique 1-based id (in place), per list.
+
+    LLM-produced JSON frequently repeats the schema example's id (e.g. every
+    entry comes back as id=1) since the parse/improve prompts only show one
+    example item per array. Duplicate ids collide as React keys on the
+    frontend, which causes rich-text editor state to bleed between list
+    items (e.g. two education entries swapping/mixing description text).
+    Call this after validating any freshly LLM-generated ResumeData.
+    """
+    for items in (
+        data.workExperience,
+        data.research,
+        data.education,
+        data.personalProjects,
+        data.hobbies,
+    ):
+        for index, item in enumerate(items, start=1):
+            item.id = index
+
+    for section in data.customSections.values():
+        if section.items:
+            for index, item in enumerate(section.items, start=1):
+                item.id = index
 
 
 # API Response Models
@@ -402,6 +457,74 @@ class RawResume(BaseModel):
     processing_status: str = "pending"  # pending, processing, ready, failed
 
 
+class TemplateMarginSettings(BaseModel):
+    """Page margins in millimeters."""
+
+    top: int
+    bottom: int
+    left: int
+    right: int
+
+
+class TemplateSpacingSettings(BaseModel):
+    """Spacing levels (1-5) for a column's layout."""
+
+    section: int = Field(ge=1, le=5)
+    item: int = Field(ge=1, le=5)
+    lineHeight: int = Field(ge=1, le=5)
+
+
+class TemplateFontSizeSettings(BaseModel):
+    """Font sizing for the main column."""
+
+    base: int = Field(ge=1, le=9)
+    headerScale: int = Field(ge=1, le=5)
+    headerFont: Literal["serif", "sans-serif", "mono"]
+    bodyFont: Literal["serif", "sans-serif", "mono"]
+
+
+class TemplateColumnFontSize(BaseModel):
+    """Font sizing for a sidebar column override (no font-family, inherits global)."""
+
+    base: int = Field(ge=1, le=9)
+    headerScale: int = Field(ge=1, le=5)
+
+
+class TemplateColumnFormatting(BaseModel):
+    """Per-column spacing/font-size override (Compact Sidebar, Modern Sidebar)."""
+
+    spacing: TemplateSpacingSettings
+    fontSize: TemplateColumnFontSize
+
+
+class TemplateSettings(BaseModel):
+    """Resume template selection and formatting controls.
+
+    Mirrors apps/frontend/lib/types/template-settings.ts — keep both in sync
+    when adding fields.
+    """
+
+    template: Literal[
+        "swiss-single",
+        "swiss-two-column",
+        "modern",
+        "modern-two-column",
+        "compact-sidebar",
+        "modern-sidebar",
+        "modern-sidebar-ats",
+    ]
+    pageSize: Literal["A4", "LETTER"]
+    margins: TemplateMarginSettings
+    spacing: TemplateSpacingSettings
+    fontSize: TemplateFontSizeSettings
+    compactMode: bool = False
+    showContactIcons: bool = False
+    showPhoto: bool = True
+    accentColor: Literal["blue", "green", "orange", "red"] = "blue"
+    compactProjectLinks: bool = False
+    sidebar: TemplateColumnFormatting
+
+
 class ResumeFetchData(BaseModel):
     """Data payload for resume fetch response."""
 
@@ -412,6 +535,8 @@ class ResumeFetchData(BaseModel):
     outreach_message: str | None = None
     parent_id: str | None = None  # For determining if resume is tailored
     title: str | None = None
+    template_settings: TemplateSettings | None = None
+    tailor_history: list["TailorHistoryEntry"] = Field(default_factory=list)
 
 
 class ResumeFetchResponse(BaseModel):
@@ -434,7 +559,7 @@ class ResumeSummary(BaseModel):
     title: str | None = None
     targetJobTitle: str | None = None
     targetCompany: str | None = None
-    application_status: Literal["not_applied", "in_progress", "applied"] = "not_applied"
+    application_status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"] = "not_applied"
     applied_at: str | None = None
 
 
@@ -487,8 +612,11 @@ class ResumeFieldDiff(BaseModel):
         "summary",
         "certification",
         "experience",
+        "research",
         "education",
         "project",
+        "language",
+        "award",
     ]
     change_type: Literal["added", "removed", "modified"]
     original_value: str | None = None
@@ -505,6 +633,116 @@ class ResumeDiffSummary(BaseModel):
     descriptions_modified: int
     certifications_added: int
     high_risk_changes: int  # High-risk additions
+
+
+class ChangeAdjustment(BaseModel):
+    """A user's decision about one previewed change.
+
+    Sent by the diff-preview modal at confirm time so the user can reject
+    individual changes or rewrite the text a change produced. Only changes the
+    user actually altered need an entry; anything omitted is accepted verbatim.
+
+    ``index`` points into the ``detailed_changes`` list the preview returned.
+    The echoed ``field_path``/``change_type``/``original_value``/``new_value``
+    let the server verify the client is describing the same change it
+    recomputed, so a stale modal can't silently rewrite the wrong field.
+    """
+
+    index: int = Field(ge=0, description="Position in the preview's detailed_changes")
+    field_path: str
+    change_type: Literal["added", "removed", "modified"]
+    original_value: str | None = None
+    new_value: str | None = None
+    accepted: bool = True
+    edited_value: str | None = Field(
+        default=None,
+        description="Replacement text for an accepted change; ignored when rejected.",
+    )
+
+
+class TailorHistoryChange(BaseModel):
+    """A recorded change plus the decision currently in force for it.
+
+    The builder's Tailor tab lets a change be un-applied or reworded long after
+    the tailoring ran, so each recorded change carries its live decision state
+    rather than being a write-once log line. A freshly confirmed tailoring
+    records every change as ``accepted`` with no edit.
+    """
+
+    field_path: str
+    field_type: Literal[
+        "skill",
+        "description",
+        "summary",
+        "certification",
+        "experience",
+        "research",
+        "education",
+        "project",
+        "language",
+        "award",
+    ]
+    change_type: Literal["added", "removed", "modified"]
+    original_value: str | None = None
+    new_value: str | None = None
+    confidence: Literal["low", "medium", "high"] = "medium"
+    accepted: bool = True
+    edited_value: str | None = None
+
+
+class TailorHistoryEntry(BaseModel):
+    """One persisted tailoring session's diff, shown in the builder Tailor tab."""
+
+    diff_summary: ResumeDiffSummary
+    detailed_changes: list[TailorHistoryChange] = Field(default_factory=list)
+    tailored_at: str
+
+
+class TailorHistoryImportRequest(BaseModel):
+    """Adopt a browser-local tailoring log into the resume record.
+
+    Sessions tailored before the history moved server-side only exist in the
+    builder's ``localStorage``. Importing them once gives those sessions the same
+    editable controls as new ones.
+    """
+
+    entries: list[TailorHistoryEntry] = Field(default_factory=list)
+
+
+class TailorHistoryImportResponse(BaseModel):
+    """Result of importing a browser-local tailoring log."""
+
+    request_id: str
+    imported: bool = Field(
+        description="False when the resume already had server-side history."
+    )
+    tailor_history: list[TailorHistoryEntry] = Field(default_factory=list)
+
+
+class TailorHistoryAdjustRequest(BaseModel):
+    """Revisit a past tailoring session's changes from the builder.
+
+    ``resume_data`` is the builder's current (possibly unsaved) resume, so
+    applying a decision never clobbers edits made since the page loaded.
+    """
+
+    entry_index: int = Field(ge=0, description="Which history entry to adjust")
+    resume_data: ResumeData
+    adjustments: list[ChangeAdjustment] = Field(default_factory=list)
+
+
+class TailorHistoryAdjustResponse(BaseModel):
+    """Result of re-deciding part of a past tailoring session."""
+
+    request_id: str
+    processed_resume: ResumeData
+    tailor_history: list[TailorHistoryEntry] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+# ResumeFetchData references TailorHistoryEntry as a forward ref because the
+# diff models it depends on are declared further down this module.
+ResumeFetchData.model_rebuild()
 
 
 class RefinementStats(BaseModel):
@@ -574,6 +812,13 @@ class ImproveResumeConfirmRequest(BaseModel):
     job_id: str
     improved_data: ResumeData
     improvements: list[ImprovementSuggestion]
+    change_adjustments: list[ChangeAdjustment] = Field(
+        default_factory=list,
+        description=(
+            "Per-change accept/reject/edit decisions applied on top of "
+            "improved_data. Empty means 'apply the preview as-is'."
+        ),
+    )
 
 
 # Config Models
@@ -707,6 +952,9 @@ class ApiKeysUpdateRequest(BaseModel):
     openrouter: str | None = None
     deepseek: str | None = None
     groq: str | None = None
+    # Local/self-hosted providers that may sit behind an auth proxy.
+    openai_compatible: str | None = None
+    ollama: str | None = None
 
 
 class ApiKeysUpdateResponse(BaseModel):
@@ -738,7 +986,13 @@ class UpdateTitleRequest(BaseModel):
 class UpdateApplicationStatusRequest(BaseModel):
     """Request to update the application status for a resume."""
 
-    status: Literal["not_applied", "in_progress", "applied"]
+    status: Literal["not_applied", "in_progress", "applied", "rejected", "accepted"]
+
+
+class UpdateTemplateSettingsRequest(BaseModel):
+    """Request to update the template/formatting settings for a resume."""
+
+    settings: TemplateSettings
 
 
 class ResetDatabaseRequest(BaseModel):
@@ -781,11 +1035,24 @@ class ResumeChange(BaseModel):
         description="Dot+bracket path, e.g. 'workExperience[0].description[1]'"
     )
     action: Literal["replace", "append", "reorder", "add_skill"]
-    original: str | None = Field(
-        default=None, description="Current text at path — for verification"
+    original: str | list[str] | None = Field(
+        default=None,
+        description="Current text at path — for verification. May be a list (the "
+        "current items) for the reorder action; only used for text verification of "
+        "replace/append, ignored otherwise.",
     )
     value: str | list[str] = Field(description="New content")
     reason: str = Field(description="Why this change helps match the JD")
+
+    @model_validator(mode="after")
+    def _list_original_only_for_reorder(self) -> "ResumeChange":
+        """A list ``original`` is only meaningful for ``reorder`` (the LLM sends
+        the current items). For the text actions it must stay a string/None — a
+        list there would silently bypass the replace verification gate and crash
+        the invented-metrics check, so reject it at parse time."""
+        if isinstance(self.original, list) and self.action != "reorder":
+            raise ValueError("'original' may be a list only for the reorder action")
+        return self
 
 
 class ImproveDiffResult(BaseModel):

@@ -4,6 +4,7 @@ import copy
 import pytest
 
 from app.services.refiner import (
+    _extract_jd_skill_keys,
     analyze_keyword_gaps,
     calculate_keyword_match,
     fix_alignment_violations,
@@ -12,6 +13,58 @@ from app.services.refiner import (
     validate_master_alignment,
 )
 from app.schemas.refinement import AlignmentViolation, RefinementConfig
+
+
+class TestJdSkillGrounding:
+    """The alignment gate must agree with the diff engine on what the JD asks for.
+
+    If it doesn't, a skill the diff engine legitimately added is judged
+    fabricated here and stripped straight back out by fix_alignment_violations.
+    """
+
+    def test_translated_skill_is_allowed_via_its_source_term(self):
+        keys = _extract_jd_skill_keys(
+            {
+                "required_skills": ["Knowledge Graphs"],
+                "preferred_skills": [],
+                "skill_source_terms": {"Knowledge Graphs": "Wissensgraphen"},
+            },
+            "Du arbeitest mit LLMs, RAG und Wissensgraphen.",
+        )
+        assert "knowledge graphs" in keys
+
+    def test_skill_absent_from_jd_in_both_forms_is_not_allowed(self):
+        keys = _extract_jd_skill_keys(
+            {
+                "required_skills": ["Quantum Cryptography"],
+                "preferred_skills": [],
+                "skill_source_terms": {"Quantum Cryptography": "Quantenkryptografie"},
+            },
+            "Du arbeitest mit LLMs und RAG.",
+        )
+        assert keys == set()
+
+    def test_translated_skill_survives_alignment_instead_of_being_stripped(
+        self, sample_resume, master_resume
+    ):
+        """End-to-end on the two halves: added, then not removed as fabricated."""
+        tailored = copy.deepcopy(sample_resume)
+        tailored["additional"]["technicalSkills"].append("Knowledge Graphs")
+        job_keywords = {
+            "required_skills": ["Knowledge Graphs"],
+            "preferred_skills": [],
+            "skill_source_terms": {"Knowledge Graphs": "Wissensgraphen"},
+        }
+        report = validate_master_alignment(
+            tailored,
+            master_resume,
+            allowed_new_skills=_extract_jd_skill_keys(
+                job_keywords,
+                "Wir suchen Erfahrung mit Wissensgraphen und RAG.",
+            ),
+        )
+        fixed = fix_alignment_violations(tailored, report.violations)
+        assert "Knowledge Graphs" in fixed["additional"]["technicalSkills"]
 
 
 class TestRemoveAiPhrases:

@@ -1,8 +1,12 @@
-import { ImprovedResult } from '@/components/common/resume_previewer_context';
+import {
+  ImprovedResult,
+  type ResumeDiffSummary,
+  type ResumeFieldDiff,
+} from '@/components/common/resume_previewer_context';
 import type { ResumeData } from '@/components/dashboard/resume-component';
 import { type TemplateSettings } from '@/lib/types/template-settings';
 import { type Locale } from '@/i18n/config';
-import { API_BASE, apiPost, apiPatch, apiDelete, apiFetch } from './client';
+import { API_BASE, DEFAULT_TIMEOUT_MS, apiPost, apiPatch, apiDelete, apiFetch } from './client';
 
 interface ResumeResponse {
   request_id: string;
@@ -21,7 +25,51 @@ interface ResumeResponse {
     parent_id?: string | null;
     title?: string | null;
     is_master?: boolean;
+    template_settings?: TemplateSettings | null;
+    tailor_history?: TailorHistoryEntry[];
   };
+}
+
+/**
+ * A recorded change plus the decision currently in force for it. The builder's
+ * Tailor tab can un-apply or reword a change long after tailoring ran, so this
+ * is live state rather than a write-once log line.
+ */
+export interface TailorHistoryChange extends ResumeFieldDiff {
+  accepted: boolean;
+  edited_value?: string | null;
+}
+
+/** One persisted tailoring session, backing the builder's Tailor tab. */
+export interface TailorHistoryEntry {
+  diff_summary: ResumeDiffSummary;
+  detailed_changes: TailorHistoryChange[];
+  tailored_at: string;
+}
+
+export interface TailorHistoryAdjustResult {
+  request_id: string;
+  processed_resume: ResumeData;
+  tailor_history: TailorHistoryEntry[];
+  warnings: string[];
+}
+
+/**
+ * A user's decision about one previewed change, echoed back at confirm time.
+ *
+ * The server re-derives the diff and matches these against it, so the
+ * field_path/change_type/original_value/new_value fields must be copied
+ * verbatim from the preview's `detailed_changes` — they are the proof that the
+ * modal and the server are talking about the same change.
+ */
+export interface ChangeAdjustment {
+  index: number;
+  field_path: string;
+  change_type: 'added' | 'removed' | 'modified';
+  original_value?: string | null;
+  new_value?: string | null;
+  accepted: boolean;
+  edited_value?: string | null;
 }
 
 /** Response from resume upload endpoint */
@@ -41,6 +89,8 @@ interface ImproveResumeConfirmRequest {
     suggestion: string;
     lineNumber?: number | null;
   }>;
+  /** Omit or leave empty to apply the preview exactly as generated. */
+  change_adjustments?: ChangeAdjustment[];
 }
 
 function normalizeResumeId(resumeId: string): string {
@@ -51,7 +101,7 @@ function normalizeResumeId(resumeId: string): string {
   return normalized;
 }
 
-export type ApplicationStatus = 'not_applied' | 'in_progress' | 'applied';
+export type ApplicationStatus = 'not_applied' | 'in_progress' | 'applied' | 'rejected' | 'accepted';
 
 export interface ResumeListItem {
   resume_id: string;
@@ -94,7 +144,9 @@ async function postImprove(
 ): Promise<ImprovedResult> {
   let response: Response;
   try {
-    response = await apiPost(endpoint, payload, 240_000);
+    // Use the configurable request timeout so NEXT_PUBLIC_REQUEST_TIMEOUT_MS
+    // actually applies to the long-running improve/preview/confirm calls (#776).
+    response = await apiPost(endpoint, payload, DEFAULT_TIMEOUT_MS);
   } catch (networkError) {
     console.error(`Network error during ${endpoint}:`, networkError);
     throw networkError;
@@ -216,7 +268,16 @@ export function getResumePdfUrl(
     params.set('bodyFont', settings.fontSize.bodyFont);
     params.set('compactMode', String(settings.compactMode));
     params.set('showContactIcons', String(settings.showContactIcons));
+    params.set('showPhoto', String(settings.showPhoto));
     params.set('accentColor', settings.accentColor);
+    params.set('compactProjectLinks', String(settings.compactProjectLinks));
+    params.set('photoLinksGap', String(settings.photoLinksGap));
+    // Sidebar (right column) overrides — Compact Sidebar template.
+    params.set('sidebarSectionSpacing', String(settings.sidebar.spacing.section));
+    params.set('sidebarItemSpacing', String(settings.sidebar.spacing.item));
+    params.set('sidebarLineHeight', String(settings.sidebar.spacing.lineHeight));
+    params.set('sidebarFontSize', String(settings.sidebar.fontSize.base));
+    params.set('sidebarHeaderScale', String(settings.sidebar.fontSize.headerScale));
   } else {
     params.set('template', 'swiss-single');
     params.set('pageSize', 'A4');
@@ -228,13 +289,17 @@ export function getResumePdfUrl(
   return `${API_BASE}/resumes/${encodeURIComponent(normalizedId)}/pdf?${params.toString()}`;
 }
 
-export async function downloadResumePdf(
-  resumeId: string,
+/**
+ * Build the POST body shared by the PDF download and the server-rendered preview.
+ * Including `resumeData` makes the render use the user's live (possibly unsaved)
+ * content so the preview and download match exactly.
+ */
+function buildRenderRequestBody(
   settings?: TemplateSettings,
   locale?: Locale,
-  photoUrl?: string
-): Promise<Blob> {
-  const normalizedId = normalizeResumeId(resumeId);
+  photoUrl?: string,
+  resumeData?: ResumeData
+): Record<string, unknown> {
   const body: Record<string, unknown> = {
     template: settings?.template ?? 'swiss-single',
     page_size: settings?.pageSize ?? 'A4',
@@ -245,16 +310,38 @@ export async function downloadResumePdf(
     section_spacing: settings?.spacing.section ?? 3,
     item_spacing: settings?.spacing.item ?? 2,
     line_height: settings?.spacing.lineHeight ?? 3,
-    font_size: settings?.fontSize.base ?? 3,
+    font_size: settings?.fontSize.base ?? 5,
     header_scale: settings?.fontSize.headerScale ?? 3,
     header_font: settings?.fontSize.headerFont ?? 'serif',
     body_font: settings?.fontSize.bodyFont ?? 'sans-serif',
     compact_mode: settings?.compactMode ?? false,
     show_contact_icons: settings?.showContactIcons ?? false,
+    show_photo: settings?.showPhoto ?? true,
     accent_color: settings?.accentColor ?? 'blue',
+    compact_project_links: settings?.compactProjectLinks ?? false,
+    photo_links_gap: settings?.photoLinksGap ?? 0,
+    // Sidebar (right column) overrides — Compact Sidebar template.
+    sidebar_section_spacing: settings?.sidebar.spacing.section ?? 3,
+    sidebar_item_spacing: settings?.sidebar.spacing.item ?? 2,
+    sidebar_line_height: settings?.sidebar.spacing.lineHeight ?? 3,
+    sidebar_font_size: settings?.sidebar.fontSize.base ?? 5,
+    sidebar_header_scale: settings?.sidebar.fontSize.headerScale ?? 3,
   };
   if (locale) body.lang = locale;
   if (photoUrl) body.photo_url = photoUrl;
+  if (resumeData) body.resume_data = resumeData;
+  return body;
+}
+
+export async function downloadResumePdf(
+  resumeId: string,
+  settings?: TemplateSettings,
+  locale?: Locale,
+  photoUrl?: string,
+  resumeData?: ResumeData
+): Promise<Blob> {
+  const normalizedId = normalizeResumeId(resumeId);
+  const body = buildRenderRequestBody(settings, locale, photoUrl, resumeData);
 
   const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/pdf`, body);
   if (!res.ok) {
@@ -262,6 +349,35 @@ export async function downloadResumePdf(
     throw new Error(`Failed to download resume (status ${res.status}): ${text}`);
   }
   return await res.blob();
+}
+
+export interface ResumePreviewImages {
+  /** Base64-encoded PNG, one per page, in order. */
+  pages: string[];
+  count: number;
+}
+
+/**
+ * Render the resume to one PNG per page via the backend (headless Chromium) so
+ * the in-app preview matches the downloaded PDF exactly, independent of the
+ * user's browser engine. Sends the live `resumeData` so unsaved edits appear.
+ */
+export async function fetchResumePreviewImages(
+  resumeId: string,
+  resumeData: ResumeData,
+  settings?: TemplateSettings,
+  locale?: Locale,
+  photoUrl?: string
+): Promise<ResumePreviewImages> {
+  const normalizedId = normalizeResumeId(resumeId);
+  const body = buildRenderRequestBody(settings, locale, photoUrl, resumeData);
+
+  const res = await apiPost(`/resumes/${encodeURIComponent(normalizedId)}/preview-images`, body);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to render preview (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as ResumePreviewImages;
 }
 
 /** Deletes a resume by ID */
@@ -300,6 +416,30 @@ export async function renameResume(resumeId: string, title: string): Promise<voi
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to rename resume (status ${res.status}): ${text}`);
   }
+}
+
+/** Persists the template/formatting settings for a resume server-side. */
+export async function updateTemplateSettings(
+  resumeId: string,
+  settings: TemplateSettings
+): Promise<void> {
+  const res = await apiPatch(`/resumes/${encodeURIComponent(resumeId)}/template-settings`, {
+    settings,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to update template settings (status ${res.status}): ${text}`);
+  }
+}
+
+/** Clones a resume, returning the new resume's ID. */
+export async function cloneResume(resumeId: string): Promise<{ resume_id: string }> {
+  const res = await apiPost(`/resumes/${encodeURIComponent(resumeId)}/clone`, {});
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to clone resume (status ${res.status}): ${text}`);
+  }
+  return res.json() as Promise<{ resume_id: string }>;
 }
 
 /** Updates the application status (and timestamps applied_at server-side). */
@@ -422,4 +562,52 @@ export async function fetchJobDescription(resumeId: string): Promise<JobDescript
     throw new Error(`Failed to fetch job description (status ${res.status}): ${text}`);
   }
   return res.json();
+}
+
+/**
+ * Re-decide changes from a past tailoring session (builder Tailor tab).
+ *
+ * `resumeData` is the builder's live copy, so a decision applied here never
+ * clobbers edits made since the page loaded. Returns the updated resume and the
+ * history with the new decision state recorded, plus any changes the server
+ * declined to touch (e.g. a field hand-edited since tailoring).
+ */
+export async function adjustTailorHistory(
+  resumeId: string,
+  entryIndex: number,
+  resumeData: ResumeData,
+  adjustments: ChangeAdjustment[]
+): Promise<TailorHistoryAdjustResult> {
+  const res = await apiPost(
+    `/resumes/${encodeURIComponent(normalizeResumeId(resumeId))}/tailor-history/adjust`,
+    { entry_index: entryIndex, resume_data: resumeData, adjustments }
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to update tailored changes (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as TailorHistoryAdjustResult;
+}
+
+/**
+ * Adopt a browser-local tailoring log into the resume record, so sessions from
+ * before the history moved server-side get the same editable controls.
+ *
+ * Safe to call on every load: the server refuses to overwrite history it already
+ * holds (its copy carries decision state the browser log lacks) and reports
+ * `imported: false` in that case.
+ */
+export async function importTailorHistory(
+  resumeId: string,
+  entries: TailorHistoryEntry[]
+): Promise<{ imported: boolean; tailor_history: TailorHistoryEntry[] }> {
+  const res = await apiPost(
+    `/resumes/${encodeURIComponent(normalizeResumeId(resumeId))}/tailor-history/import`,
+    { entries }
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to import tailoring history (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as { imported: boolean; tailor_history: TailorHistoryEntry[] };
 }

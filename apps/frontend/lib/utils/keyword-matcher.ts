@@ -373,6 +373,7 @@ const ACRONYM_WHITELIST = new Set([
   'gpu',
   'cnn',
   'lstm',
+  'k8s',
 ]);
 
 const MIN_WORD_LENGTH = 3;

@@ -43,6 +43,21 @@ RESUME_SCHEMA_EXAMPLE = """{
       ]
     }
   ],
+  "research": [
+    {
+      "id": 1,
+      "title": "Graduate Research Assistant",
+      "company": "Stanford AI Lab",
+      "location": "Stanford, CA",
+      "years": "Sep 2018 - Jun 2020",
+      "github": null,
+      "website": null,
+      "description": [
+        "Investigated deep learning methods for medical imaging",
+        "Co-authored 2 peer-reviewed publications"
+      ]
+    }
+  ],
   "education": [
     {
       "id": 1,
@@ -108,6 +123,21 @@ IMPROVE_SCHEMA_EXAMPLE = """{
       ]
     }
   ],
+  "research": [
+    {
+      "id": 1,
+      "title": "Graduate Research Assistant",
+      "company": "Stanford AI Lab",
+      "location": "Stanford, CA",
+      "years": "Sep 2018 - Jun 2020",
+      "github": null,
+      "website": null,
+      "description": [
+        "Investigated deep learning methods for medical imaging",
+        "Co-authored 2 peer-reviewed publications"
+      ]
+    }
+  ],
   "education": [
     {
       "id": 1,
@@ -157,7 +187,7 @@ IMPROVE_SCHEMA_EXAMPLE = """{
 
 PARSE_RESUME_PROMPT = """Parse this resume into JSON. Output ONLY the JSON object, no other text.
 
-Map content to standard sections when possible. For non-standard sections (like Publications, Volunteer Work, Research, Hobbies), add them to customSections with an appropriate type.
+Map content to standard sections when possible. Research / academic positions (research assistant, postdoc, lab roles) go in the top-level "research" array, which uses the same item shape as workExperience (title, company = institution/lab, location, years, description). For other non-standard sections (like Publications, Volunteer Work, Hobbies), add them to customSections with an appropriate type.
 
 Example output format:
 {schema}
@@ -184,17 +214,41 @@ EXTRACT_KEYWORDS_PROMPT = """Extract job requirements as JSON. Output ONLY the J
 
 Example format:
 {{
+  "company": "Acme Corp",
+  "role": "Senior Backend Engineer",
   "required_skills": ["Python", "AWS"],
   "preferred_skills": ["Kubernetes"],
   "experience_requirements": ["5+ years"],
   "education_requirements": ["Bachelor's in CS"],
   "key_responsibilities": ["Lead team"],
   "keywords": ["microservices", "agile"],
+  "skill_source_terms": {{"Knowledge Graphs": "Wissensgraphen"}},
   "experience_years": 5,
   "seniority_level": "senior"
 }}
 
 Extract numeric years (e.g., "5+ years" → 5) and infer seniority level.
+Set "company" to the hiring company name and "role" to the job title exactly as
+written in the posting; use an empty string for either if it is not stated.
+
+Write every entry of "required_skills", "preferred_skills", and "keywords" in
+{output_language}, using the industry-standard term, even when the posting is
+written in another language (e.g. for English: "Wissensgraphen" -> "Knowledge
+Graphs", "Datenpipelines" -> "Data Pipelines"). Keep widely used technical names
+and acronyms in their original form (RAG, LLM, AWS, Kubernetes, PyTorch). These
+skills are matched word-for-word against a resume written in {output_language},
+so a term left in the posting's language will fail to match.
+
+Whenever you translate or reword a skill, add an entry to "skill_source_terms"
+mapping the term you output to the exact phrase as it appears in the posting
+(copied verbatim, so it can be found in the text). Omit skills whose wording you
+did not change, and use an empty object if you changed none. Never invent an
+entry: every value must be a phrase that literally occurs in the posting.
+
+Do NOT extract employment or location terms as skills or keywords: remote,
+hybrid, on-site, full-time, part-time, Teilzeit, Vollzeit, city or country
+names, and gender markers such as "w/m/d" describe the working arrangement,
+not the work itself.
 
 Job description:
 {job_description}"""
@@ -364,7 +418,7 @@ Requirements:
 - 100-150 words maximum
 - 3-4 short paragraphs
 - Opening: Reference ONE specific thing from the job description (product, tech stack, or problem they're solving) - not generic excitement about "the role"
-- Middle: Pick 1-2 qualifications from resume that DIRECTLY match stated requirements - prioritize relevance over impressiveness
+- Middle: Pick 1-2 qualifications from resume that DIRECTLY match stated requirements, and reframe them in the job's language/terminology where the candidate's proven experience supports it (e.g., if the resume shows "built automated data pipelines" and the job says "ETL," describe that real work as ETL) - prioritize relevance over impressiveness
 - Closing: Simple availability to discuss, no desperate enthusiasm
 - If resume shows career transition, frame the pivot as intentional and relevant
 - Extract company name from job description - do not use placeholders
@@ -418,9 +472,26 @@ RESUME_SCHEMA = RESUME_SCHEMA_EXAMPLE
 # Diff-based improvement: outputs targeted changes instead of full resume
 
 DIFF_STRATEGY_INSTRUCTIONS = {
-    "nudge": "Make minimal edits. Only rephrase where there is a clear match. Do not add new bullet points.",
-    "keywords": "Weave in relevant keywords where evidence already exists. You may rephrase bullets but do not add new ones.",
-    "full": "Make targeted adjustments. You may rephrase bullets, add verified JD skills, and add new bullets that elaborate on existing work, but do not invent new responsibilities.",
+    "nudge": (
+        "Make minimal edits. Only rephrase where there is a clear match. Do not add new "
+        "bullet points. Keep the total number of changes small and targeted."
+    ),
+    "keywords": (
+        "Weave in relevant keywords where evidence already exists. You may rephrase bullets "
+        "but do not add new ones. Keep the total number of changes small and targeted."
+    ),
+    "full": (
+        "Tailor comprehensively — this strategy is expected to produce many changes, not a "
+        "handful. Work through EVERY work, research, project, and education entry in order; "
+        "for each one, restate its most job-relevant content in the job description's "
+        "terminology wherever the original text already supports that framing. Rewrite the "
+        "summary so it leads with the job's core focus. Emit a SEPARATE add_skill change for "
+        "EVERY verified skill target that is missing from the resume's skill lists. Reorder "
+        "each skill list so the job's required skills come first. Where an existing bullet "
+        "already demonstrates a responsibility the job asks for, you may append at most one "
+        "additional bullet per entry elaborating on that same work. Never invent new "
+        "responsibilities, employers, or metrics."
+    ),
 }
 
 SKILL_TARGET_PLAN_PROMPT = """Build a concise skill target plan for tailoring this resume to the job.
@@ -461,7 +532,7 @@ Output this exact JSON format:
 DIFF_IMPROVE_PROMPT = """Given this resume and job description, output a JSON object with targeted changes to better align the resume with the job.
 
 RULES:
-1. Only modify content — never change names, companies, dates, institutions, or degrees
+1. Only modify content; never change names, companies, dates, institutions, or degrees
 2. Do not invent metrics or achievements not supported by the original resume text
 3. Do not add new work entries, education entries, or project entries
 4. {strategy_instruction}
@@ -469,19 +540,31 @@ RULES:
 6. For each change, explain WHY it helps match the job description
 7. Generate all new text in {output_language}
 8. Do not use em dash characters
-9. Keep changes minimal and targeted — do not rewrite content that already aligns well
+9. Do not rewrite content that already aligns well with the job description. How many changes to make overall is governed by the strategy in rule 4, not by this rule
 10. Exception to rule 2: you may add a skill only if it appears in the verified skill targets below
-11. Improve work and project bullets around the verified skill targets when the original text supports that alignment
+11. By DEFAULT, scan the summary and every work, research, project, and education description for content that already demonstrates a job-description keyword or skill, and reframe that text using the job description's terminology where it is not already phrased that way (per rule 9, leave content that already aligns well), while preserving the candidate's actual accomplishment. Do NOT add new work, metrics, or responsibilities; only restate existing content in the JD's language, and verify every reframe stays factually accurate.
+12. Improve work, research, and project bullets around the verified skill targets when the original text supports that alignment
+13. Preserve original capitalization, especially for proper nouns, technical terms (e.g., REST, API, AWS), and acronyms. Do not change the casing of words that were capitalized in the original.
+14. Employment and location terms describe the working arrangement, not the work. Never treat "remote", "hybrid", "on-site", "full-time", "part-time", "Teilzeit", "Vollzeit", city or country names, or gender markers such as "w/m/d" as a skill or as a technical focus area. In particular, never describe the candidate's work as being for or about such a term in the summary.
 
 PATHS you can target:
 - "summary" — the resume summary text
 - "workExperience[i].description[j]" — a specific bullet (i = entry index, j = bullet index)
 - "workExperience[i].description" — append a new bullet (action: "append")
+- "research[i].description[j]" — a specific research bullet
+- "research[i].description" — append a new research bullet (action: "append")
 - "personalProjects[i].description[j]" — a specific project bullet
-- "personalProjects[i].description" — append a new project bullet
-- "additional.technicalSkills" — reorder the skills list (action: "reorder") or add one verified skill (action: "add_skill")
+- "personalProjects[i].description" — append a new project bullet (action: "append")
+- "education[i].description" — the education entry's description text (replace only; it is a single string, not a list)
+- "additional.technicalSkills" — the flat skills list: reorder it (action: "reorder") or add a verified skill (action: "add_skill")
+- "additional.skillCategories[i].skills" — one category's skill list (i = category index): reorder it (action: "reorder") or add a verified skill to it (action: "add_skill")
+- When the resume has skillCategories, add each new skill to the ONE category it best fits and do not also emit an add_skill for additional.technicalSkills; the flat list is kept in sync automatically. Use additional.technicalSkills only when the resume has no skillCategories.
+- Emit one add_skill change per skill. To add three skills, emit three separate changes.
+- "additional.languages" — reorder the languages list (action: "reorder")
+- "additional.certificationsTraining" — reorder the certifications list (action: "reorder")
+- "additional.awards" — reorder the awards list (action: "reorder")
 
-Do NOT target: personalInfo, dates/years, company names, education, customSections.
+Do NOT target: personalInfo, dates/years, company names, education degree/institution/years, customSections.
 
 Keywords to emphasize (only if already supported by resume content):
 {job_keywords}
@@ -520,11 +603,18 @@ Output this exact JSON format, nothing else:
       "reason": "reordered to prioritize JD-relevant skills"
     }},
     {{
+      "path": "additional.skillCategories[1].skills",
+      "action": "add_skill",
+      "original": null,
+      "value": "one verified skill target missing from the skills lists",
+      "reason": "added verified JD skill to the category it fits"
+    }},
+    {{
       "path": "additional.technicalSkills",
       "action": "add_skill",
       "original": null,
       "value": "verified skill target missing from the skills list",
-      "reason": "added verified JD skill for review"
+      "reason": "added verified JD skill (use only when the resume has no skillCategories)"
     }}
   ],
   "strategy_notes": "brief summary of the tailoring approach"

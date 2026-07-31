@@ -26,6 +26,7 @@ describe('RegenerateDialog', () => {
         open
         onOpenChange={vi.fn()}
         experienceItems={[]}
+        researchItems={[]}
         projectItems={[]}
         skillsItem={null}
         selectedItems={[]}
@@ -65,6 +66,7 @@ describe('RegenerateDialog', () => {
         open
         onOpenChange={vi.fn()}
         experienceItems={experienceItems}
+        researchItems={[]}
         projectItems={[]}
         skillsItem={null}
         selectedItems={[]}
@@ -97,6 +99,7 @@ describe('RegenerateDialog', () => {
           open
           onOpenChange={vi.fn()}
           experienceItems={experienceItems}
+          researchItems={[]}
           projectItems={[]}
           skillsItem={null}
           selectedItems={selectedItems}

@@ -63,25 +63,24 @@ export function sanitizeFilename(
 
 /**
  * Build a personalized download filename for resume or cover letter PDFs.
- * Format: "FirstName_LastName_JobTitle_Company.pdf" (underscores, falls back gracefully)
+ * Format: "resume_JobTitle_Company.pdf" / "cover_letter_JobTitle_Company.pdf"
+ * (underscores, falls back gracefully when role/company are unavailable)
  */
 export function buildResumeFilename(
-  name: string | null | undefined,
   company: string | null | undefined,
   fallbackId: string,
   type: 'resume' | 'cover-letter' = 'resume',
   jobTitle: string | null | undefined = null
 ): string {
-  const cleanName = name?.trim().replace(/\s+/g, '_') || null;
   const cleanCompany = company?.trim().replace(/\s+/g, '_') || null;
   const cleanJobTitle = jobTitle?.trim().replace(/\s+/g, '_') || null;
 
-  const parts: string[] = [];
-  if (cleanName) parts.push(cleanName);
+  const prefix = type === 'resume' ? 'resume' : 'cover_letter';
+  const parts: string[] = [prefix];
   if (cleanJobTitle) parts.push(cleanJobTitle);
   if (cleanCompany) parts.push(cleanCompany);
 
-  if (parts.length === 0) {
+  if (parts.length === 1) {
     return type === 'resume' ? `resume_${fallbackId}.pdf` : `cover_letter_${fallbackId}.pdf`;
   }
 

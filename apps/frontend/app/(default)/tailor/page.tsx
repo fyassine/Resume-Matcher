@@ -13,6 +13,7 @@ import {
   previewImproveResume,
   confirmImproveResume,
   extractApiDetail,
+  type ChangeAdjustment,
 } from '@/lib/api/resume';
 import { fetchPromptConfig, type PromptOption } from '@/lib/api/config';
 import { Dropdown } from '@/components/ui/dropdown';
@@ -126,7 +127,7 @@ export default function TailorPage() {
     if (e.key === 'Enter') e.stopPropagation();
   };
 
-  const buildConfirmPayload = (result: ImprovedResult) => {
+  const buildConfirmPayload = (result: ImprovedResult, adjustments: ChangeAdjustment[] = []) => {
     if (!masterResumeId) {
       throw new Error('Master resume ID is missing.');
     }
@@ -151,11 +152,15 @@ export default function TailorPage() {
           suggestion: item.suggestion,
           lineNumber: typeof item.lineNumber === 'number' ? item.lineNumber : null,
         })) ?? [],
+      change_adjustments: adjustments,
     };
   };
 
-  const confirmAndNavigate = async (result: ImprovedResult) => {
-    const confirmed = await confirmImproveResume(buildConfirmPayload(result));
+  const confirmAndNavigate = async (
+    result: ImprovedResult,
+    adjustments: ChangeAdjustment[] = []
+  ) => {
+    const confirmed = await confirmImproveResume(buildConfirmPayload(result, adjustments));
     incrementImprovements();
     incrementResumes();
     setImprovedData(confirmed);
@@ -173,6 +178,13 @@ export default function TailorPage() {
       } catch {
         // Quota / privacy mode — non-blocking
       }
+
+      // The tailor diff itself is persisted server-side by /improve/confirm
+      // (resume.tailor_history), so the builder's Tailor tab survives a cleared
+      // cache or a different browser. Nothing to mirror into localStorage here —
+      // and it must not be, since `result` holds the *previewed* diff, which
+      // differs from what was applied once the user deselects or edits changes.
+
       router.push(`/resumes/${newResumeId}`);
     } else {
       router.push('/builder');
@@ -260,8 +272,8 @@ export default function TailorPage() {
     }
   };
 
-  // User confirms changes
-  const handleConfirmChanges = async () => {
+  // User confirms changes (optionally a subset, with their own edits applied)
+  const handleConfirmChanges = async (adjustments: ChangeAdjustment[]) => {
     if (!pendingResult || isConfirming) return;
 
     setIsConfirming(true);
@@ -269,7 +281,7 @@ export default function TailorPage() {
     setDiffConfirmError(null);
 
     try {
-      await confirmAndNavigate(pendingResult);
+      await confirmAndNavigate(pendingResult, adjustments);
       setShowDiffModal(false);
       setPendingResult(null);
     } catch (err) {

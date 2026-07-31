@@ -15,6 +15,7 @@ from functools import lru_cache
 from typing import Any
 
 from app.llm import complete_json
+from app.services.improver import extract_skill_source_terms
 from app.prompts.refinement import (
     AI_PHRASE_BLACKLIST,
     AI_PHRASE_REPLACEMENTS,
@@ -194,17 +195,26 @@ def _extract_jd_skill_keys(
     job_keywords: dict[str, Any],
     job_description: str,
 ) -> set[str]:
-    """Extract normalized required/preferred skills present in the raw JD."""
+    """Extract normalized required/preferred skills present in the raw JD.
+
+    Mirrors ``improver._extract_jd_skill_index``: a skill counts as grounded
+    when either the normalized term or the posting's own wording of it appears
+    in the JD. Without the alias fallback, a skill translated into the resume's
+    language during extraction would be judged fabricated here and stripped by
+    ``fix_alignment_violations`` right after the diff engine added it.
+    """
+    source_terms = extract_skill_source_terms(job_keywords)
     keys: set[str] = set()
     for field in ("required_skills", "preferred_skills"):
         values = job_keywords.get(field, [])
         if not isinstance(values, list):
             continue
         for value in values:
-            if (
-                isinstance(value, str)
-                and value.strip()
-                and _keyword_in_text(value, job_description)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            source = source_terms.get(_normalize_skill_key(value))
+            if _keyword_in_text(value, job_description) or (
+                source and _keyword_in_text(source, job_description)
             ):
                 keys.add(_normalize_skill_key(value))
     return keys
@@ -542,6 +552,29 @@ def validate_master_alignment(
                 )
             )
 
+    # Check research institutions (stored in the same "company" field; should not add new ones)
+    tailored_research = set(
+        item.get("company", "").lower()
+        for item in tailored.get("research", [])
+        if isinstance(item, dict)
+    )
+    master_research = set(
+        item.get("company", "").lower()
+        for item in master.get("research", [])
+        if isinstance(item, dict)
+    )
+
+    for institution in tailored_research - master_research:
+        if institution:  # Skip empty strings
+            violations.append(
+                AlignmentViolation(
+                    field_path="research",
+                    violation_type="fabricated_company",
+                    value=institution,
+                    severity="critical",
+                )
+            )
+
     is_aligned = len([v for v in violations if v.severity == "critical"]) == 0
     confidence = 1.0 - (len(violations) * 0.1)  # Decrease confidence per violation
 
@@ -821,6 +854,15 @@ def _extract_all_text_cached(data_json: str) -> str:
             parts.append(str(exp.get("title", "")))
             parts.append(str(exp.get("company", "")))
             desc = exp.get("description", [])
+            if isinstance(desc, list):
+                parts.extend(str(d) for d in desc)
+
+    # Research
+    for item in data.get("research", []):
+        if isinstance(item, dict):
+            parts.append(str(item.get("title", "")))
+            parts.append(str(item.get("company", "")))
+            desc = item.get("description", [])
             if isinstance(desc, list):
                 parts.extend(str(d) for d in desc)
 

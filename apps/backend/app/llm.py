@@ -648,6 +648,9 @@ async def check_llm_health(
         return result
 
 
+_EMPTY_RESPONSE_MAX_RETRIES = 2
+
+
 async def complete(
     prompt: str,
     system_prompt: str | None = None,
@@ -658,6 +661,9 @@ async def complete(
     """Make a completion request to the LLM.
 
     Transport retries (429, 500, timeout) are handled by the Router.
+    Empty-response retries (up to _EMPTY_RESPONSE_MAX_RETRIES) are handled
+    here because they are a transient model-side flakiness issue, not a
+    transport error that the Router sees.
     """
     router, config = get_router(config)
     model_name = get_model_name(config)
@@ -667,36 +673,56 @@ async def complete(
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": prompt})
 
-    try:
-        kwargs: dict[str, Any] = {
-            "model": "primary",
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "timeout": _calculate_timeout("completion", max_tokens, config.provider),
-        }
-        if _supports_temperature(model_name, temperature):
-            kwargs["temperature"] = temperature
-        if config.reasoning_effort:
-            kwargs["reasoning_effort"] = config.reasoning_effort
+    last_exc: Exception | None = None
+    for attempt in range(1 + _EMPTY_RESPONSE_MAX_RETRIES):
+        try:
+            kwargs: dict[str, Any] = {
+                "model": "primary",
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "timeout": _calculate_timeout("completion", max_tokens, config.provider),
+            }
+            if _supports_temperature(model_name, temperature):
+                kwargs["temperature"] = temperature
+            if config.reasoning_effort:
+                kwargs["reasoning_effort"] = config.reasoning_effort
 
-        response = await router.acompletion(**kwargs)
+            response = await router.acompletion(**kwargs)
 
-        content = _extract_choice_text(response.choices[0])
-        if not content:
-            raise ValueError("Empty response from LLM")
-        # Strip thinking tags from reasoning models (deepseek-r1, qwq, etc.)
-        if "<think>" in content:
-            content = _strip_thinking_tags(content)
+            content = _extract_choice_text(response.choices[0])
             if not content:
-                raise ValueError("Response contained only thinking content, no output")
-        return content
-    except Exception as e:
-        # Log the actual error server-side for debugging
-        logging.error(f"LLM completion failed: {e}", extra={
-                      "model": model_name})
-        raise ValueError(
-            "LLM completion failed. Please check your API configuration and try again."
-        ) from e
+                # Transient empty response — retry if attempts remain
+                if attempt < _EMPTY_RESPONSE_MAX_RETRIES:
+                    logging.warning(
+                        "Empty response from LLM (attempt %d/%d), retrying…",
+                        attempt + 1,
+                        1 + _EMPTY_RESPONSE_MAX_RETRIES,
+                        extra={"model": model_name},
+                    )
+                    last_exc = ValueError("Empty response from LLM")
+                    continue
+                raise ValueError("Empty response from LLM")
+            # Strip thinking tags from reasoning models (deepseek-r1, qwq, etc.)
+            if "<think>" in content:
+                content = _strip_thinking_tags(content)
+                if not content:
+                    raise ValueError("Response contained only thinking content, no output")
+            return content
+        except ValueError:
+            # Re-raise ValueError (our own sentinel errors) without wrapping
+            raise
+        except Exception as e:
+            # Log the actual error server-side for debugging
+            logging.error(f"LLM completion failed: {e}", extra={
+                          "model": model_name})
+            raise ValueError(
+                "LLM completion failed. Please check your API configuration and try again."
+            ) from e
+
+    # Exhausted retries for empty responses
+    raise ValueError(
+        "LLM completion failed. Please check your API configuration and try again."
+    ) from last_exc
 
 
 def _supports_json_mode(model_name: str) -> bool:

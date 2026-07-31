@@ -11,7 +11,14 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { ArrowLeft, Sparkles, Briefcase, FolderKanban, Lightbulb } from 'lucide-react';
+import {
+  ArrowLeft,
+  Sparkles,
+  Briefcase,
+  FlaskConical,
+  FolderKanban,
+  Lightbulb,
+} from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
 import type { RegenerateItemInput } from '@/lib/api/enrichment';
 
@@ -70,6 +77,8 @@ export const RegenerateInstructionDialog: React.FC<RegenerateInstructionDialogPr
     switch (itemType) {
       case 'experience':
         return <Briefcase className="w-4 h-4" />;
+      case 'research':
+        return <FlaskConical className="w-4 h-4" />;
       case 'project':
         return <FolderKanban className="w-4 h-4" />;
       case 'skills':

@@ -1,6 +1,6 @@
 """LLM prompt templates for AI-powered resume enrichment."""
 
-ANALYZE_RESUME_PROMPT = """You are a professional resume analyst. Analyze this resume to identify items in Experience and Projects sections that have weak, vague, or incomplete descriptions.
+ANALYZE_RESUME_PROMPT = """You are a professional resume analyst. Analyze this resume to identify items in Experience, Research, and Projects sections that have weak, vague, or incomplete descriptions.
 
 IMPORTANT: Generate ALL output text (questions, placeholders, summaries, weakness reasons) in {output_language}.
 
@@ -21,7 +21,7 @@ GOOD DESCRIPTION EXAMPLES (for reference):
 - "Architected payment processing system handling $2M monthly transactions"
 
 TASK:
-1. Review each Experience and Project item's description bullets
+1. Review each Experience, Research, and Project item's description bullets
 2. Identify items that would benefit from more detail
 3. Generate a MAXIMUM of 6 questions total across ALL items (not per item)
 4. Prioritize the most impactful questions that will yield the best improvements
@@ -73,8 +73,9 @@ IMPORTANT RULES:
 - MAXIMUM 6 QUESTIONS TOTAL - this is a hard limit, never exceed it
 - Only include items that genuinely need improvement
 - If the resume is already strong, return empty arrays with a positive summary
-- Use "exp_0", "exp_1" for experience items (based on array index)
-- Use "proj_0", "proj_1" for project items (based on array index)
+- Use "exp_0", "exp_1" for experience items (based on workExperience array index)
+- Use "res_0", "res_1" for research items (based on research array index), with item_type "research"
+- Use "proj_0", "proj_1" for project items (based on personalProjects array index)
 - Generate unique question IDs: "q_0", "q_1", "q_2", etc. (max q_5)
 - Questions should be specific to the role/project context
 - Keep questions conversational but professional

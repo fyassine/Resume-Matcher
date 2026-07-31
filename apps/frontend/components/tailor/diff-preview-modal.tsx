@@ -1,10 +1,17 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { AlertTriangle, CheckCircle, X, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { AlertTriangle, CheckCircle, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslations } from '@/lib/i18n';
+import {
+  DiffSummaryCards,
+  DiffChangeSections,
+  isChangeEditable,
+  type ChangeSelectionState,
+} from '@/components/tailor/diff-helpers';
+import type { ChangeAdjustment } from '@/lib/api/resume';
 import type {
   ResumeDiffSummary,
   ResumeFieldDiff,
@@ -15,7 +22,8 @@ interface DiffPreviewModalProps {
   isConfirming?: boolean;
   onClose: () => void;
   onReject: () => void;
-  onConfirm: () => void;
+  /** Receives the user's per-change decisions; empty means "apply as previewed". */
+  onConfirm: (adjustments: ChangeAdjustment[]) => void;
   diffSummary?: ResumeDiffSummary;
   detailedChanges?: ResumeFieldDiff[];
   errorMessage?: string;
@@ -35,6 +43,100 @@ export function DiffPreviewModal({
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['summary', 'skills', 'descriptions', 'experience'])
   );
+
+  // Per-change decisions, addressed by index into `detailedChanges`.
+  // Everything starts accepted and unedited; we only track the deviations.
+  const [rejected, setRejected] = useState<Set<number>>(new Set());
+  const [edits, setEdits] = useState<Map<number, string>>(new Map());
+
+  // A fresh preview (regenerate) must not inherit the previous run's ticks.
+  useEffect(() => {
+    setRejected(new Set());
+    setEdits(new Map());
+  }, [detailedChanges]);
+
+  const toggleChange = useCallback((index: number) => {
+    setRejected((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }, []);
+
+  const editChange = useCallback((index: number, value: string) => {
+    setEdits((prev) => new Map(prev).set(index, value));
+  }, []);
+
+  const resetEdit = useCallback((index: number) => {
+    setEdits((prev) => {
+      const next = new Map(prev);
+      next.delete(index);
+      return next;
+    });
+  }, []);
+
+  const setAllAccepted = useCallback(
+    (accepted: boolean) => {
+      if (accepted) {
+        setRejected(new Set());
+      } else {
+        setRejected(new Set((detailedChanges ?? []).map((_, i) => i)));
+      }
+    },
+    [detailedChanges]
+  );
+
+  const selection: ChangeSelectionState = useMemo(
+    () => ({
+      isAccepted: (index) => !rejected.has(index),
+      getEditedValue: (index) => edits.get(index) ?? null,
+      onToggle: toggleChange,
+      onEdit: editChange,
+      onResetEdit: resetEdit,
+      labels: {
+        acceptChange: t('tailor.diffModal.acceptChange'),
+        editChange: t('tailor.diffModal.editChange'),
+        resetEdit: t('tailor.diffModal.resetEdit'),
+        doneEditing: t('tailor.diffModal.doneEditing'),
+        excluded: t('tailor.diffModal.excluded'),
+      },
+    }),
+    [rejected, edits, toggleChange, editChange, resetEdit, t]
+  );
+
+  const totalChanges = detailedChanges?.length ?? 0;
+  const selectedCount = totalChanges - rejected.size;
+
+  const handleConfirm = useCallback(() => {
+    const changes = detailedChanges ?? [];
+    const adjustments: ChangeAdjustment[] = [];
+
+    changes.forEach((change, index) => {
+      const accepted = !rejected.has(index);
+      const edited = edits.get(index);
+      // An edit only counts when the change is applied, is editable at all, and
+      // the text actually differs from what the model produced.
+      const editedValue =
+        accepted && edited !== undefined && isChangeEditable(change) && edited !== change.new_value
+          ? edited
+          : null;
+      if (accepted && editedValue === null) return; // Unchanged — the server's default.
+
+      adjustments.push({
+        index,
+        // Echoed verbatim so the server can prove we mean the same change.
+        field_path: change.field_path,
+        change_type: change.change_type,
+        original_value: change.original_value ?? null,
+        new_value: change.new_value ?? null,
+        accepted,
+        edited_value: editedValue,
+      });
+    });
+
+    onConfirm(adjustments);
+  }, [detailedChanges, rejected, edits, onConfirm]);
 
   // Elapsed timer while confirming
   const [elapsed, setElapsed] = useState(0);
@@ -82,7 +184,12 @@ export function DiffPreviewModal({
             <Button variant="outline" onClick={onClose} disabled={isConfirming} className="gap-2">
               {t('common.cancel')}
             </Button>
-            <Button variant="warning" onClick={onConfirm} disabled={isConfirming} className="gap-2">
+            <Button
+              variant="warning"
+              onClick={() => onConfirm([])}
+              disabled={isConfirming}
+              className="gap-2"
+            >
               {isConfirming ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -107,15 +214,6 @@ export function DiffPreviewModal({
     }
     setExpandedSections(newExpanded);
   };
-
-  // Group changes by type
-  const summaryChanges = detailedChanges.filter((c) => c.field_type === 'summary');
-  const skillChanges = detailedChanges.filter((c) => c.field_type === 'skill');
-  const descChanges = detailedChanges.filter((c) => c.field_type === 'description');
-  const certChanges = detailedChanges.filter((c) => c.field_type === 'certification');
-  const experienceChanges = detailedChanges.filter((c) => c.field_type === 'experience');
-  const educationChanges = detailedChanges.filter((c) => c.field_type === 'education');
-  const projectChanges = detailedChanges.filter((c) => c.field_type === 'project');
 
   return (
     <Dialog
@@ -145,51 +243,54 @@ export function DiffPreviewModal({
               {t('tailor.diffModal.summary')}
             </h3>
           </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-            <StatCard
-              label={t('tailor.diffModal.skillsAdded')}
-              value={diffSummary.skills_added}
-              variant="success"
-            />
-            <StatCard
-              label={t('tailor.diffModal.skillsRemoved')}
-              value={diffSummary.skills_removed}
-              variant="warning"
-            />
-            <StatCard
-              label={t('tailor.diffModal.certificationsAdded')}
-              value={diffSummary.certifications_added}
-              variant="info"
-            />
-            <StatCard
-              label={t('tailor.diffModal.descriptionsModified')}
-              value={diffSummary.descriptions_modified}
-              variant="info"
-            />
-            <StatCard
-              label={t('tailor.diffModal.highRiskChanges')}
-              value={diffSummary.high_risk_changes}
-              variant={diffSummary.high_risk_changes > 0 ? 'danger' : 'success'}
-            />
-          </div>
-
-          {diffSummary.high_risk_changes > 0 && (
-            <div className="mt-4 border-2 border-warning bg-[#FFF7ED] p-3 flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-warning shrink-0 mt-0.5" />
-              <div>
-                <p className="font-mono text-xs font-bold uppercase text-[#C2410C]">
-                  {t('tailor.diffModal.warningTitle', {
-                    count: diffSummary.high_risk_changes,
-                  })}
-                </p>
-                <p className="font-mono text-xs text-[#C2410C] mt-1">
-                  {t('tailor.diffModal.warningMessage')}
-                </p>
-              </div>
-            </div>
-          )}
+          <DiffSummaryCards
+            diffSummary={diffSummary}
+            labels={{
+              skillsAdded: t('tailor.diffModal.skillsAdded'),
+              skillsRemoved: t('tailor.diffModal.skillsRemoved'),
+              certificationsAdded: t('tailor.diffModal.certificationsAdded'),
+              descriptionsModified: t('tailor.diffModal.descriptionsModified'),
+              highRiskChanges: t('tailor.diffModal.highRiskChanges'),
+              warningTitle: t('tailor.diffModal.warningTitle', {
+                count: diffSummary.high_risk_changes,
+              }),
+              warningMessage: t('tailor.diffModal.warningMessage'),
+            }}
+          />
         </div>
+
+        {/* Selection toolbar — what will actually be applied */}
+        <div className="mt-4 border-2 border-black bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <span className="font-mono text-xs font-bold uppercase tracking-wider">
+            {t('tailor.diffModal.selectedCount', {
+              selected: selectedCount,
+              total: totalChanges,
+            })}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAllAccepted(true)}
+              disabled={isConfirming || selectedCount === totalChanges}
+            >
+              {t('tailor.diffModal.selectAll')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAllAccepted(false)}
+              disabled={isConfirming || selectedCount === 0}
+            >
+              {t('tailor.diffModal.deselectAll')}
+            </Button>
+          </div>
+        </div>
+
+        <p className="mt-2 font-mono text-[11px] text-steel-grey">
+          {'// '}
+          {t('tailor.diffModal.selectionHint')}
+        </p>
 
         {errorMessage && (
           <div className="mt-4 border-2 border-red-600 bg-red-50 p-3 font-mono text-xs text-red-700">
@@ -198,104 +299,25 @@ export function DiffPreviewModal({
         )}
 
         {/* Detailed changes list */}
-        <div className="flex-1 min-h-0 overflow-y-auto mt-4 space-y-4">
-          {/* Summary changes */}
-          {summaryChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.summaryChanges')}
-              count={summaryChanges.length}
-              isExpanded={expandedSections.has('summary')}
-              onToggle={() => toggleSection('summary')}
-            >
-              {summaryChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
-
-          {/* Skill changes */}
-          {skillChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.skillChanges')}
-              count={skillChanges.length}
-              isExpanded={expandedSections.has('skills')}
-              onToggle={() => toggleSection('skills')}
-            >
-              {skillChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
-
-          {/* Experience changes */}
-          {experienceChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.experienceChanges')}
-              count={experienceChanges.length}
-              isExpanded={expandedSections.has('experience')}
-              onToggle={() => toggleSection('experience')}
-            >
-              {experienceChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
-
-          {/* Description changes */}
-          {descChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.descriptionChanges')}
-              count={descChanges.length}
-              isExpanded={expandedSections.has('descriptions')}
-              onToggle={() => toggleSection('descriptions')}
-            >
-              {descChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
-
-          {/* Education changes */}
-          {educationChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.educationChanges')}
-              count={educationChanges.length}
-              isExpanded={expandedSections.has('education')}
-              onToggle={() => toggleSection('education')}
-            >
-              {educationChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
-
-          {/* Project changes */}
-          {projectChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.projectChanges')}
-              count={projectChanges.length}
-              isExpanded={expandedSections.has('project')}
-              onToggle={() => toggleSection('project')}
-            >
-              {projectChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
-
-          {/* Certification changes */}
-          {certChanges.length > 0 && (
-            <ChangeSection
-              title={t('tailor.diffModal.certificationChanges')}
-              count={certChanges.length}
-              isExpanded={expandedSections.has('certifications')}
-              onToggle={() => toggleSection('certifications')}
-            >
-              {certChanges.map((change, idx) => (
-                <ChangeItem key={idx} change={change} />
-              ))}
-            </ChangeSection>
-          )}
+        <div className="flex-1 min-h-0 overflow-y-auto mt-4">
+          <DiffChangeSections
+            detailedChanges={detailedChanges}
+            expandedSections={expandedSections}
+            onToggleSection={toggleSection}
+            labels={{
+              summaryChanges: t('tailor.diffModal.summaryChanges'),
+              skillChanges: t('tailor.diffModal.skillChanges'),
+              experienceChanges: t('tailor.diffModal.experienceChanges'),
+              researchChanges: t('tailor.diffModal.researchChanges'),
+              descriptionChanges: t('tailor.diffModal.descriptionChanges'),
+              educationChanges: t('tailor.diffModal.educationChanges'),
+              projectChanges: t('tailor.diffModal.projectChanges'),
+              certificationChanges: t('tailor.diffModal.certificationChanges'),
+              languageChanges: t('tailor.diffModal.languageChanges'),
+              awardChanges: t('tailor.diffModal.awardChanges'),
+            }}
+            selection={selection}
+          />
         </div>
 
         {/* Action buttons */}
@@ -309,7 +331,7 @@ export function DiffPreviewModal({
               <span className="font-mono text-xs text-steel-grey">{elapsed}s</span>
             )}
             <Button
-              onClick={onConfirm}
+              onClick={handleConfirm}
               disabled={isConfirming}
               className="gap-2 bg-success hover:bg-green-800"
             >
@@ -321,7 +343,9 @@ export function DiffPreviewModal({
               ) : (
                 <>
                   <CheckCircle className="w-4 h-4" />
-                  {t('tailor.diffModal.confirmButton')}
+                  {selectedCount === totalChanges
+                    ? t('tailor.diffModal.confirmButton')
+                    : t('tailor.diffModal.confirmSelectedButton', { count: selectedCount })}
                 </>
               )}
             </Button>
@@ -329,112 +353,5 @@ export function DiffPreviewModal({
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-// Helper component: stat card
-interface StatCardProps {
-  label: string;
-  value: number;
-  variant: 'success' | 'warning' | 'danger' | 'info';
-}
-
-function StatCard({ label, value, variant }: StatCardProps) {
-  const colors = {
-    success: 'border-success bg-[#F0FDF4] text-success',
-    warning: 'border-warning bg-[#FFF7ED] text-warning',
-    danger: 'border-destructive bg-[#FEF2F2] text-destructive',
-    info: 'border-primary bg-[#EFF6FF] text-primary',
-  };
-
-  return (
-    <div className={`border-2 p-3 ${colors[variant]}`}>
-      <div className="font-mono text-2xl font-bold">{value}</div>
-      <div className="font-mono text-xs uppercase tracking-wider mt-1">{label}</div>
-    </div>
-  );
-}
-
-// Helper component: collapsible change section
-interface ChangeSectionProps {
-  title: string;
-  count: number;
-  isExpanded: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
-}
-
-function ChangeSection({ title, count, isExpanded, onToggle, children }: ChangeSectionProps) {
-  return (
-    <div className="border-2 border-black bg-white">
-      <button
-        onClick={onToggle}
-        className="w-full flex items-center justify-between p-3 hover:bg-paper-tint"
-      >
-        <div className="flex items-center gap-2">
-          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-          <span className="font-mono text-sm font-bold uppercase tracking-wider">
-            {title} ({count})
-          </span>
-        </div>
-      </button>
-
-      {isExpanded && <div className="border-t-2 border-black p-4 space-y-3">{children}</div>}
-    </div>
-  );
-}
-
-// Helper component: change item
-interface ChangeItemProps {
-  change: ResumeFieldDiff;
-}
-
-function ChangeItem({ change }: ChangeItemProps) {
-  // Background tint + leading glyph instead of left-stripe borders.
-  // Side-stripe borders are an impeccable absolute_ban (BAN 1) — the most
-  // overused dashboard "design touch". The leading +/-/~ glyph carries the
-  // semantic load and the bg tint reinforces it.
-  const typeBackgrounds = {
-    added: 'bg-[#F0FDF4]',
-    removed: 'bg-[#FEF2F2]',
-    modified: 'bg-[#EFF6FF]',
-  };
-
-  const typeGlyphColors = {
-    added: 'text-success',
-    removed: 'text-destructive',
-    modified: 'text-primary',
-  };
-
-  const typeLabels = {
-    added: '+',
-    removed: '-',
-    modified: '~',
-  };
-
-  return (
-    <div className={`p-3 border border-black ${typeBackgrounds[change.change_type]}`}>
-      <div className="flex items-start gap-2">
-        <span
-          className={`font-mono text-base font-bold uppercase tracking-wider ${typeGlyphColors[change.change_type]}`}
-          aria-hidden="true"
-        >
-          {typeLabels[change.change_type]}
-        </span>
-        <div className="flex-1">
-          {change.original_value && (
-            <div className="line-through text-destructive font-mono text-sm mb-1">
-              {change.original_value}
-            </div>
-          )}
-          {change.new_value && (
-            <div className="text-ink-soft font-mono text-sm">{change.new_value}</div>
-          )}
-        </div>
-        {change.change_type === 'added' && change.confidence === 'high' && (
-          <AlertTriangle className="w-4 h-4 text-warning shrink-0" />
-        )}
-      </div>
-    </div>
   );
 }

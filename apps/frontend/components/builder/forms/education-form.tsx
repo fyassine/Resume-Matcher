@@ -1,10 +1,10 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { Education } from '@/components/dashboard/resume-component';
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from '@/lib/i18n';
@@ -24,6 +24,16 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { DraggableListItem } from '../draggable-list-item';
+
+const RichTextEditor = dynamic(
+  () => import('@/components/ui/rich-text-editor').then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[60px] border border-black bg-transparent" aria-busy="true" />
+    ),
+  }
+);
 
 interface EducationFormProps {
   data: Education[];
@@ -75,6 +85,12 @@ export const EducationForm: React.FC<EducationFormProps> = ({ data, onChange }) 
     onChange(data.filter((item) => item.id !== id));
   };
 
+  // Per-entry visibility: hidden entries stay in the form but are dropped
+  // from the rendered resume / PDF.
+  const handleToggleHidden = (id: number) => {
+    onChange(data.map((item) => (item.id === id ? { ...item, isHidden: !item.isHidden } : item)));
+  };
+
   const handleChange = (id: number, field: keyof Education, value: string) => {
     onChange(
       data.map((item) => {
@@ -121,7 +137,12 @@ export const EducationForm: React.FC<EducationFormProps> = ({ data, onChange }) 
           >
             <div className="space-y-8">
               {data.map((item) => (
-                <DraggableListItem key={item.id} id={item.id}>
+                <DraggableListItem
+                  key={item.id}
+                  id={item.id}
+                  isHidden={item.isHidden}
+                  onToggleHidden={() => handleToggleHidden(item.id)}
+                >
                   <div className="p-6 border border-black bg-paper-tint relative group">
                     <Button
                       variant="ghost"
@@ -174,11 +195,12 @@ export const EducationForm: React.FC<EducationFormProps> = ({ data, onChange }) 
                       <Label className="font-mono text-xs uppercase tracking-wider text-steel-grey">
                         {t('builder.forms.education.fields.descriptionOptional')}
                       </Label>
-                      <Textarea
+                      <RichTextEditor
                         value={item.description || ''}
-                        onChange={(e) => handleChange(item.id, 'description', e.target.value)}
-                        className="min-h-[60px] text-black text-sm rounded-none border-black bg-white"
+                        onChange={(html) => handleChange(item.id, 'description', html)}
                         placeholder={t('builder.forms.education.placeholders.description')}
+                        minHeight="60px"
+                        preserveHtml
                       />
                     </div>
                   </div>

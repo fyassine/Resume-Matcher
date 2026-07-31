@@ -275,11 +275,6 @@
     background: #ffffff !important;
   }
 
-  .resume-scale {
-    transform: none !important;
-    scale: 1 !important;
-  }
-
   a {
     color: #000000 !important;
     text-decoration: none !important;
@@ -338,6 +333,11 @@
 @media print {
   .resume-body {
     padding: var(--margin-top) var(--margin-right) var(--margin-bottom) var(--margin-left) !important;
+    /* Each .resume-body instance is one PageContainer's worth of content,
+       already clipped to fit a single PDF page - never let Chromium split
+       it across pages. */
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .resume-body .resume-section-title,

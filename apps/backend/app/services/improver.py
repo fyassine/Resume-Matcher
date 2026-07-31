@@ -21,7 +21,7 @@ from app.prompts import (
 )
 from app.prompts.templates import IMPROVE_SCHEMA_EXAMPLE
 from app.schemas import ResumeData, ResumeFieldDiff, ResumeDiffSummary
-from app.schemas.models import ImproveDiffResult, ResumeChange
+from app.schemas.models import ImproveDiffResult, ResumeChange, assign_unique_entry_ids
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +80,20 @@ _PATH_SEGMENT_RE = re.compile(r"([a-zA-Z_]+)(?:\[(\d+)\])?")
 _ALLOWED_PATH_PATTERNS = [
     re.compile(r"^summary$"),
     re.compile(r"^workExperience\[\d+\]\.description(\[\d+\])?$"),
+    re.compile(r"^research\[\d+\]\.description(\[\d+\])?$"),
     re.compile(r"^personalProjects\[\d+\]\.description(\[\d+\])?$"),
+    # Education description is a single string (Education.description: str | None),
+    # so only the scalar path is allowed — not a [j]-indexed bullet form.
+    re.compile(r"^education\[\d+\]\.description$"),
     re.compile(r"^additional\.technicalSkills$"),
+    # Categorized skills. The builder treats skillCategories as the source of
+    # truth and technicalSkills as a flattened mirror (additional-form.tsx), and
+    # the sidebar templates render the categories in preference to the flat
+    # list — so tailoring must be able to reach them or added skills are invisible.
+    re.compile(r"^additional\.skillCategories\[\d+\]\.skills$"),
+    re.compile(r"^additional\.languages$"),
+    re.compile(r"^additional\.certificationsTraining$"),
+    re.compile(r"^additional\.awards$"),
 ]
 
 # Blocked path prefixes — always rejected
@@ -108,6 +120,75 @@ _BLOCKED_FIELD_NAMES = frozenset({
 
 _METRIC_RE = re.compile(r"\d+%|\d+x|\$\d+")
 
+_SKILL_CATEGORY_PATH_RE = re.compile(r"^additional\.skillCategories\[\d+\]\.skills$")
+
+
+def _is_skill_list_path(path: str) -> bool:
+    """Return True for a path holding an editable list of skills."""
+    return path == "additional.technicalSkills" or bool(
+        _SKILL_CATEGORY_PATH_RE.match(path)
+    )
+
+
+def _split_skill_items(items: Any) -> list[str]:
+    """Expand comma-joined skill entries into individual skills.
+
+    The builder stores one string per line, and users routinely type several
+    comma-separated skills on one line ("Python, C++"), so a raw list item is
+    not necessarily a single skill. Splitting is used for *recognition* only
+    (is this skill already present?) — stored values are never rewritten.
+    """
+    skills: list[str] = []
+    for item in items or []:
+        if not isinstance(item, str):
+            continue
+        for part in item.split(","):
+            skill = part.strip()
+            if skill:
+                skills.append(skill)
+    return skills
+
+
+def _collect_resume_skills(resume_data: dict[str, Any]) -> list[str]:
+    """Every individual skill in the resume, from the flat list and categories."""
+    additional = resume_data.get("additional", {})
+    if not isinstance(additional, dict):
+        return []
+    skills = _split_skill_items(additional.get("technicalSkills"))
+    categories = additional.get("skillCategories", [])
+    if isinstance(categories, list):
+        for category in categories:
+            if isinstance(category, dict):
+                skills.extend(_split_skill_items(category.get("skills")))
+    return skills
+
+
+def _extract_resume_skill_index(resume_data: dict[str, Any]) -> dict[str, str]:
+    """Normalized index of every skill present in either skill structure."""
+    index: dict[str, str] = {}
+    for skill in _collect_resume_skills(resume_data):
+        index.setdefault(_normalize_skill_key(skill), skill)
+    return index
+
+
+def _mirror_skill_to_flat_list(data: dict[str, Any], skill: str) -> None:
+    """Mirror a newly categorized skill into the flat technicalSkills list.
+
+    The builder keeps ``technicalSkills`` as a flattened mirror of
+    ``skillCategories``. Flat-rendering templates and the refiner's alignment
+    check both read the flat list, so keeping it in sync makes an added skill
+    visible everywhere instead of only in the categorized templates.
+    """
+    additional = data.get("additional")
+    if not isinstance(additional, dict):
+        return
+    flat = additional.get("technicalSkills")
+    if not isinstance(flat, list):
+        return
+    existing = {s.casefold() for s in _split_skill_items(flat)}
+    if skill.casefold() not in existing:
+        flat.append(skill)
+
 
 def _is_path_allowed(path: str) -> bool:
     """Check if a path is in the allowed whitelist."""
@@ -130,6 +211,10 @@ def _is_path_blocked(path: str) -> bool:
             return True
 
     if path.startswith("education"):
+        # Education descriptions may be tailored; degree/institution/years stay
+        # blocked (they are also caught by the blocked-leaf-name check above).
+        if re.match(r"^education\[\d+\]\.description$", path):
+            return False
         return True
 
     return False
@@ -202,10 +287,12 @@ def _set_at_path(data: dict[str, Any], path: str, value: Any) -> bool:
     return True
 
 
-def _verify_original_matches(actual: Any, expected: str | None) -> bool:
+def _verify_original_matches(actual: Any, expected: str | list[str] | None) -> bool:
     """Verify that the original text from the diff matches the actual value."""
     if expected is None:
-        return True  # No verification needed (e.g. append, reorder)
+        return True  # no original provided (e.g. append) — nothing to verify
+    if not isinstance(expected, str):
+        return False  # a non-str original on a text action is malformed — reject
     if not isinstance(actual, str):
         return False
     return actual.strip().casefold() == expected.strip().casefold()
@@ -302,30 +389,67 @@ def apply_diffs(
             if not isinstance(actual_value, list) or not isinstance(change.value, list):
                 rejected.append(change)
                 continue
-            # Validate same items (case-insensitive)
             orig_set = sorted(s.casefold() for s in actual_value if isinstance(s, str))
             new_set = sorted(s.casefold() for s in change.value if isinstance(s, str))
-            if orig_set != new_set:
-                logger.info("Diff rejected (reorder items mismatch): %s", path)
-                rejected.append(change)
-                continue
-            # Preserve original casing: map new order back to original strings
-            casefold_to_originals: dict[str, list[str]] = {}
-            for item in actual_value:
-                if isinstance(item, str):
-                    casefold_to_originals.setdefault(item.casefold(), []).append(item)
             reordered: list[str] = []
-            for item in change.value:
-                if isinstance(item, str):
-                    originals = casefold_to_originals.get(item.casefold(), [])
-                    reordered.append(originals.pop(0) if originals else item)
+            if orig_set == new_set:
+                # Pure permutation: map the new order back to original casing.
+                casefold_to_originals: dict[str, list[str]] = {}
+                for item in actual_value:
+                    if isinstance(item, str):
+                        casefold_to_originals.setdefault(item.casefold(), []).append(item)
+                for item in change.value:
+                    if isinstance(item, str):
+                        originals = casefold_to_originals.get(item.casefold(), [])
+                        reordered.append(originals.pop(0) if originals else item)
+            else:
+                # Salvage (issue #736): the LLM folded new/removed items into a
+                # reorder. Rather than dropping the whole change, apply the SAFE
+                # subset *in the requested order*: walk the proposed list, placing
+                # each existing item where the model put it (so prioritized JD
+                # skills stay near the top) and — for the skills list only —
+                # inserting new items that pass the SAME verified gate as
+                # add_skill. Originals the model omitted are appended at the end
+                # so a real item is never silently lost. Other lists
+                # (languages/certs/awards) have no verifier, so new items are
+                # dropped to avoid fabrication.
+                casefold_to_originals: dict[str, list[str]] = {}
+                for item in actual_value:
+                    if isinstance(item, str):
+                        casefold_to_originals.setdefault(item.casefold(), []).append(item)
+                original_cfs = set(casefold_to_originals)
+                is_skills = _is_skill_list_path(path)
+                added_new: set[str] = set()
+                for item in change.value:
+                    if not isinstance(item, str):
+                        continue
+                    cf = item.casefold()
+                    if cf in original_cfs:
+                        bucket = casefold_to_originals[cf]
+                        if bucket:  # place original in requested position (dupes preserved)
+                            reordered.append(bucket.pop(0))
+                        # else: a duplicate of an already-placed original — skip
+                    elif is_skills and cf not in added_new:
+                        skill = item.strip()
+                        if skill and _normalize_skill_key(skill) in allowed_skill_keys:
+                            reordered.append(skill)  # verified new skill, requested position
+                            added_new.add(cf)
+                        else:
+                            logger.info("Reorder salvage dropped unverified skill: %s", skill)
+                    # else: non-skills new item → dropped (no verifier to ground it)
+                for item in actual_value:  # append any originals the model omitted
+                    if isinstance(item, str):
+                        bucket = casefold_to_originals[item.casefold()]
+                        if bucket:
+                            reordered.append(bucket.pop(0))
+                logger.info("Diff reorder salvaged (item-set mismatch): %s", path)
             if not _set_at_path(result, path, reordered):
                 rejected.append(change)
                 continue
             applied.append(change)
 
         elif action == "add_skill":
-            if path != "additional.technicalSkills":
+            if not _is_skill_list_path(path):
                 logger.info("Diff rejected (add_skill outside skills): %s", path)
                 rejected.append(change)
                 continue
@@ -338,10 +462,12 @@ def apply_diffs(
                 rejected.append(change)
                 continue
             new_skill = change.value.strip()
+            # Dedupe against every skill already in the resume — the flat list
+            # and all categories — so the same skill can't be added twice under
+            # two different paths, and comma-joined entries ("Python, C++")
+            # still count as containing their individual skills.
             existing = {
-                item.casefold()
-                for item in actual_value
-                if isinstance(item, str)
+                skill.casefold() for skill in _collect_resume_skills(result)
             }
             if new_skill.casefold() in existing:
                 logger.info("Diff rejected (duplicate skill): %s", new_skill)
@@ -352,6 +478,8 @@ def apply_diffs(
                 rejected.append(change)
                 continue
             actual_value.append(new_skill)
+            if path != "additional.technicalSkills":
+                _mirror_skill_to_flat_list(result, new_skill)
             applied.append(change)
 
         else:
@@ -364,7 +492,7 @@ def apply_diffs(
 def _count_description_words(data: dict[str, Any]) -> int:
     """Count total words in all description and summary fields."""
     total = 0
-    for key in ("workExperience", "personalProjects"):
+    for key in ("workExperience", "research", "personalProjects"):
         for entry in data.get(key, []):
             if isinstance(entry, dict):
                 desc = entry.get("description", [])
@@ -399,6 +527,7 @@ def verify_diff_result(
     # Check 2: Section counts preserved
     for key, label in [
         ("workExperience", "work experience"),
+        ("research", "research"),
         ("education", "education"),
         ("personalProjects", "project"),
     ]:
@@ -412,6 +541,7 @@ def verify_diff_result(
     # Check 3: Identity fields unchanged
     for key, id_fields in [
         ("workExperience", ["company", "title"]),
+        ("research", ["company", "title"]),
         ("education", ["institution", "degree"]),
     ]:
         orig_entries = original.get(key, [])
@@ -452,6 +582,18 @@ def verify_diff_result(
                 )
 
     return warnings
+
+
+# Each change carries its full original text, new value, and reason, so a
+# comprehensive sweep is far more output than a conservative one. "full" visits
+# every entry and emits one change per skill, so it needs headroom the minimal
+# strategies don't — too low a ceiling truncates the changes array.
+_DEFAULT_DIFF_MAX_TOKENS = 4096
+_DIFF_MAX_TOKENS: dict[str, int] = {
+    "nudge": 4096,
+    "keywords": 4096,
+    "full": 8192,
+}
 
 
 async def generate_resume_diffs(
@@ -517,7 +659,7 @@ async def generate_resume_diffs(
     result = await complete_json(
         prompt=prompt,
         system_prompt="You are an expert resume editor. Output only valid JSON with targeted changes.",
-        max_tokens=4096,
+        max_tokens=_DIFF_MAX_TOKENS.get(selected_id, _DEFAULT_DIFF_MAX_TOKENS),
         schema_type="diff",
     )
 
@@ -552,18 +694,27 @@ async def generate_resume_diffs(
     return ImproveDiffResult(changes=changes, strategy_notes=strategy_notes)
 
 
-async def extract_job_keywords(job_description: str) -> dict[str, Any]:
+async def extract_job_keywords(
+    job_description: str,
+    language: str = "en",
+) -> dict[str, Any]:
     """Extract keywords and requirements from job description.
 
     Args:
         job_description: Raw job description text
+        language: Content language of the resume. Extracted skills are
+            normalized into this language so that keyword matching against the
+            resume works when the posting is written in another language.
 
     Returns:
         Structured keywords and requirements
     """
     # LLM-011: Sanitize job description before using in prompt
     sanitized_jd = _sanitize_user_input(job_description)
-    prompt = EXTRACT_KEYWORDS_PROMPT.format(job_description=sanitized_jd)
+    prompt = EXTRACT_KEYWORDS_PROMPT.format(
+        job_description=sanitized_jd,
+        output_language=get_language_name(language),
+    )
 
     return await complete_json(
         prompt=prompt,
@@ -580,7 +731,7 @@ MONTH_PATTERN = re.compile(
 
 def _has_month_in_dates(data: dict[str, Any]) -> bool:
     """Check whether any years field in the structured data includes a month."""
-    for section_key in ("workExperience", "education", "personalProjects"):
+    for section_key in ("workExperience", "research", "education", "personalProjects"):
         entries = data.get(section_key, [])
         if not isinstance(entries, list):
             continue
@@ -657,6 +808,44 @@ def _skill_mentioned_in_text(skill: str, text: str) -> bool:
     return bool(re.search(rf"(?<!\w){escaped}(?!\w)", text.lower()))
 
 
+def extract_skill_source_terms(job_keywords: dict[str, Any]) -> dict[str, str]:
+    """Map a normalized skill to the wording the posting actually used.
+
+    Keyword extraction normalizes skills into the resume's language, so a
+    translated skill ("Knowledge Graphs") no longer appears verbatim in a
+    foreign-language posting ("Wissensgraphen") and would fail the grounding
+    check below. The extractor reports the source-language phrase alongside,
+    which keeps that check exact rather than loosening it.
+
+    Absent or malformed (older cached keyword payloads) simply yields no
+    aliases, leaving the literal check as the only path.
+    """
+    raw = job_keywords.get("skill_source_terms")
+    if not isinstance(raw, dict):
+        return {}
+    terms: dict[str, str] = {}
+    for skill, source in raw.items():
+        if isinstance(skill, str) and isinstance(source, str) and source.strip():
+            terms[_normalize_skill_key(skill)] = source.strip()
+    return terms
+
+
+def skill_grounded_in_jd(
+    skill: str,
+    job_description: str,
+    source_terms: dict[str, str],
+) -> bool:
+    """True when the skill — or the posting's own wording of it — is in the JD.
+
+    This is the anti-fabrication gate: a skill the extractor invented appears
+    in neither form and is rejected.
+    """
+    if _skill_mentioned_in_text(skill, job_description):
+        return True
+    source = source_terms.get(_normalize_skill_key(skill))
+    return bool(source) and _skill_mentioned_in_text(source, job_description)
+
+
 def _build_allowed_skill_target_keys(
     allowed_skill_targets: list[dict[str, Any] | str] | None,
 ) -> set[str]:
@@ -680,6 +869,7 @@ def _extract_jd_skill_index(
 ) -> dict[str, str]:
     """Build a normalized index of explicit JD skills."""
     index: dict[str, str] = {}
+    source_terms = extract_skill_source_terms(job_keywords)
     for field in ("required_skills", "preferred_skills"):
         values = job_keywords.get(field, [])
         if not isinstance(values, list):
@@ -690,7 +880,7 @@ def _extract_jd_skill_index(
             skill = value.strip()
             if skill and (
                 job_description is None
-                or _skill_mentioned_in_text(skill, job_description)
+                or skill_grounded_in_jd(skill, job_description, source_terms)
             ):
                 index.setdefault(_normalize_skill_key(skill), skill)
     return index
@@ -715,9 +905,7 @@ def verify_skill_target_plan(
     review. Other skills are accepted only when they already appear in the
     resume text.
     """
-    original_skills = _extract_skill_index(
-        original_resume_data.get("additional", {}).get("technicalSkills", [])
-    )
+    original_skills = _extract_resume_skill_index(original_resume_data)
     jd_skills = _extract_jd_skill_index(job_keywords, job_description)
     raw_targets = raw_plan.get("target_skills", [])
     accepted: list[dict[str, str]] = []
@@ -751,6 +939,11 @@ def verify_skill_target_plan(
                 }
             )
         elif skill_key in jd_skills:
+            # JD-required/preferred skills are accepted as targets so the résumé
+            # can be tailored to actually pass ATS/recruiter screening — adding
+            # relevant JD skills is the product's purpose. (Truly unsupported
+            # skills — neither in the JD nor the résumé — are still rejected
+            # below.) The user reviews additions in the diff preview before save.
             accepted.append(
                 {
                     "skill": jd_skills[skill_key],
@@ -790,9 +983,9 @@ async def generate_skill_target_plan(
 ) -> dict[str, Any]:
     """Ask the LLM for a compact skill target plan before editing diffs."""
     output_language = get_language_name(language)
-    existing_skills = original_resume_data.get("additional", {}).get(
-        "technicalSkills", []
-    )
+    # Show the planner every skill the resume actually has — categorized ones
+    # included — so it doesn't propose a "new" skill the candidate already lists.
+    existing_skills = list(_extract_resume_skill_index(original_resume_data).values())
     sanitized_jd = _sanitize_user_input(job_description)
     prompt = SKILL_TARGET_PLAN_PROMPT.format(
         output_language=output_language,
@@ -932,6 +1125,7 @@ async def improve_resume(
 
     # Validate against schema
     validated = ResumeData.model_validate(result)
+    assign_unique_entry_ids(validated)
     return validated.model_dump()
 
 
@@ -1255,6 +1449,23 @@ def calculate_resume_diff(
             confidences=confidences,
         )
 
+    # 3a2. Compare research descriptions
+    original_research = original.get("research", [])
+    improved_research = improved.get("research", [])
+    for idx in range(max(len(original_research), len(improved_research))):
+        original_entry = original_research[idx] if idx < len(original_research) else None
+        improved_entry = improved_research[idx] if idx < len(improved_research) else None
+        if not original_entry and not improved_entry:
+            continue
+        _append_list_changes(
+            changes,
+            field_path=f"research[{idx}].description",
+            field_type="description",
+            original_items=_extract_description_list(original_entry),
+            improved_items=_extract_description_list(improved_entry),
+            confidences=confidences,
+        )
+
     # 3b. Compare personal project descriptions
     original_projects = original.get("personalProjects", [])
     improved_projects = improved.get("personalProjects", [])
@@ -1314,6 +1525,91 @@ def calculate_resume_diff(
             confidence="medium"
         ))
 
+    # 4b. Compare education descriptions (a single string per entry, not a list)
+    original_education = original.get("education", [])
+    improved_education = improved.get("education", [])
+    for idx in range(max(len(original_education), len(improved_education))):
+        orig_entry = original_education[idx] if idx < len(original_education) else None
+        impr_entry = improved_education[idx] if idx < len(improved_education) else None
+        orig_desc = (
+            str(orig_entry.get("description") or "").strip()
+            if isinstance(orig_entry, dict)
+            else ""
+        )
+        impr_desc = (
+            str(impr_entry.get("description") or "").strip()
+            if isinstance(impr_entry, dict)
+            else ""
+        )
+        if orig_desc == impr_desc:
+            continue
+        if orig_desc and not impr_desc:
+            change_type = "removed"
+        elif impr_desc and not orig_desc:
+            change_type = "added"
+        else:
+            change_type = "modified"
+        changes.append(ResumeFieldDiff(
+            field_path=f"education[{idx}].description",
+            field_type="education",
+            change_type=change_type,
+            original_value=orig_desc or None,
+            new_value=impr_desc or None,
+            confidence="medium",
+        ))
+
+    # 4c. Compare languages (order changes are intentionally ignored)
+    orig_langs = _build_string_index(
+        original.get("additional", {}).get("languages", []),
+        "additional.languages",
+    )
+    new_langs = _build_string_index(
+        improved.get("additional", {}).get("languages", []),
+        "additional.languages",
+    )
+    for lang_key in set(new_langs) - set(orig_langs):
+        changes.append(ResumeFieldDiff(
+            field_path="additional.languages",
+            field_type="language",
+            change_type="added",
+            new_value=new_langs[lang_key],
+            confidence="high",
+        ))
+    for lang_key in set(orig_langs) - set(new_langs):
+        changes.append(ResumeFieldDiff(
+            field_path="additional.languages",
+            field_type="language",
+            change_type="removed",
+            original_value=orig_langs[lang_key],
+            confidence="medium",
+        ))
+
+    # 4d. Compare awards (order changes are intentionally ignored)
+    orig_awards = _build_string_index(
+        original.get("additional", {}).get("awards", []),
+        "additional.awards",
+    )
+    new_awards = _build_string_index(
+        improved.get("additional", {}).get("awards", []),
+        "additional.awards",
+    )
+    for award_key in set(new_awards) - set(orig_awards):
+        changes.append(ResumeFieldDiff(
+            field_path="additional.awards",
+            field_type="award",
+            change_type="added",
+            new_value=new_awards[award_key],
+            confidence="high",
+        ))
+    for award_key in set(orig_awards) - set(new_awards):
+        changes.append(ResumeFieldDiff(
+            field_path="additional.awards",
+            field_type="award",
+            change_type="removed",
+            original_value=orig_awards[award_key],
+            confidence="medium",
+        ))
+
     # 5. Compare added/removed/modified entries
     # Descriptions are diffed separately; ignore them when detecting entry-level changes.
     _append_entry_changes(
@@ -1327,12 +1623,21 @@ def calculate_resume_diff(
     )
     _append_entry_changes(
         changes,
+        "research",
+        "research",
+        original.get("research", []),
+        improved.get("research", []),
+        _format_experience_entry,
+        {"description"},
+    )
+    _append_entry_changes(
+        changes,
         "education",
         "education",
         original.get("education", []),
         improved.get("education", []),
         _format_education_entry,
-        {"description"},
+        {"description"},  # diffed separately in step 4b — avoid duplicate entry-level diffs
     )
     _append_entry_changes(
         changes,
@@ -1361,6 +1666,589 @@ def calculate_resume_diff(
     )
 
     return summary, changes
+
+
+# ---------------------------------------------------------------------------
+# Selective application of previewed changes
+#
+# The diff-preview modal lets the user reject individual changes and rewrite the
+# text a change produced. Rather than trusting a client-assembled resume (which
+# would defeat the confirm-time preview-hash check), the client sends the
+# untouched previewed resume plus a list of per-change decisions, and the server
+# replays those decisions here against the deterministic diff it recomputed.
+# ---------------------------------------------------------------------------
+
+#: Order-insensitive string lists — ``calculate_resume_diff`` compares these as
+#: sets, so reverting an "added" entry means dropping the value, not an index.
+_SET_LIKE_LIST_PATHS: dict[str, tuple[str, str]] = {
+    "additional.technicalSkills": ("additional", "technicalSkills"),
+    "additional.certificationsTraining": ("additional", "certificationsTraining"),
+    "additional.languages": ("additional", "languages"),
+    "additional.awards": ("additional", "awards"),
+}
+
+_ENTRY_LIST_KEYS = ("workExperience", "research", "education", "personalProjects")
+_ENTRY_PATH_RE = re.compile(rf"^({'|'.join(_ENTRY_LIST_KEYS)})\[(\d+)\]$")
+_ENTRY_DESCRIPTION_PATH_RE = re.compile(
+    rf"^({'|'.join(_ENTRY_LIST_KEYS)})\[(\d+)\]\.description$"
+)
+
+
+class ChangeAdjustmentError(ValueError):
+    """A change adjustment could not be matched to the recomputed diff."""
+
+
+def _adjustment_matches(change: ResumeFieldDiff, adjustment: Any) -> bool:
+    """Check the client is describing the same change the server recomputed."""
+    return (
+        adjustment.field_path == change.field_path
+        and adjustment.change_type == change.change_type
+        and adjustment.original_value == change.original_value
+        and adjustment.new_value == change.new_value
+    )
+
+
+def _replace_first(items: list[str], target: str, replacement: str) -> bool:
+    """Replace the first exact occurrence of ``target``. Returns True on hit."""
+    for idx, item in enumerate(items):
+        if item == target:
+            items[idx] = replacement
+            return True
+    return False
+
+
+def _remove_first(items: list[str], target: str) -> bool:
+    """Remove the first exact occurrence of ``target``. Returns True on hit."""
+    for idx, item in enumerate(items):
+        if item == target:
+            del items[idx]
+            return True
+    return False
+
+
+def _remove_first_casefold(items: list[str], target: str) -> bool:
+    """Remove the first case-insensitive match (set-like lists are indexed casefolded)."""
+    folded = target.casefold()
+    for idx, item in enumerate(items):
+        if isinstance(item, str) and item.casefold() == folded:
+            del items[idx]
+            return True
+    return False
+
+
+def _replace_first_casefold(items: list[str], target: str, replacement: str) -> bool:
+    """Replace the first case-insensitive match. Returns True on hit."""
+    folded = target.casefold()
+    for idx, item in enumerate(items):
+        if isinstance(item, str) and item.casefold() == folded:
+            items[idx] = replacement
+            return True
+    return False
+
+
+def _contains_casefold(items: list[str], target: str) -> bool:
+    folded = target.casefold()
+    return any(isinstance(item, str) and item.casefold() == folded for item in items)
+
+
+def _string_list_at(container: dict[str, Any], key: str) -> list[str] | None:
+    """Fetch a mutable string list from ``container``, creating it if absent."""
+    value = container.get(key)
+    if value is None:
+        value = []
+        container[key] = value
+    if not isinstance(value, list):
+        return None
+    return value
+
+
+def _set_nested_string(
+    resume: dict[str, Any], field_path: str, value: str
+) -> None:
+    """Assign a plain string field addressed by ``summary`` or ``X[i].description``."""
+    if field_path == "summary":
+        resume["summary"] = value
+        return
+    match = _ENTRY_DESCRIPTION_PATH_RE.match(field_path)
+    if not match:
+        raise ChangeAdjustmentError(f"Unsupported string field path: {field_path}")
+    key, raw_index = match.group(1), int(match.group(2))
+    entries = resume.get(key)
+    if not isinstance(entries, list) or raw_index >= len(entries):
+        raise ChangeAdjustmentError(f"Missing entry for path: {field_path}")
+    entry = entries[raw_index]
+    if not isinstance(entry, dict):
+        raise ChangeAdjustmentError(f"Entry is not an object: {field_path}")
+    entry["description"] = value
+
+
+def _original_bullet_index(
+    original: dict[str, Any], key: str, entry_index: int, value: str
+) -> int | None:
+    """Position of ``value`` in the original bullet list, for ordered re-insertion."""
+    entries = original.get(key)
+    if not isinstance(entries, list) or entry_index >= len(entries):
+        return None
+    bullets = _extract_description_list(entries[entry_index])
+    for idx, bullet in enumerate(bullets):
+        if bullet == value:
+            return idx
+    return None
+
+
+def _apply_set_like_adjustment(
+    resume: dict[str, Any],
+    change: ResumeFieldDiff,
+    accepted: bool,
+    edited_value: str | None,
+    parent_key: str,
+    list_key: str,
+) -> None:
+    parent = resume.get(parent_key)
+    if not isinstance(parent, dict):
+        parent = {}
+        resume[parent_key] = parent
+    items = _string_list_at(parent, list_key)
+    if items is None:
+        raise ChangeAdjustmentError(f"{parent_key}.{list_key} is not a list")
+
+    if change.change_type == "removed":
+        # Accepted: the value stays removed (already absent). Rejected: bring it
+        # back. Editing a removal is meaningless, so edited_value is ignored.
+        if not accepted and change.original_value:
+            if not _contains_casefold(items, change.original_value):
+                items.append(change.original_value)
+        return
+
+    target = change.new_value
+    if not target:
+        return
+    if not accepted:
+        if change.change_type == "modified" and change.original_value:
+            _replace_first_casefold(items, target, change.original_value)
+        else:
+            _remove_first_casefold(items, target)
+        return
+    if edited_value is not None and edited_value != target:
+        if edited_value:
+            _replace_first_casefold(items, target, edited_value)
+        else:
+            _remove_first_casefold(items, target)
+
+
+def _apply_bullet_adjustment(
+    resume: dict[str, Any],
+    original: dict[str, Any],
+    change: ResumeFieldDiff,
+    accepted: bool,
+    edited_value: str | None,
+    key: str,
+    entry_index: int,
+) -> None:
+    entries = resume.get(key)
+    if not isinstance(entries, list) or entry_index >= len(entries):
+        raise ChangeAdjustmentError(f"Missing entry for path: {change.field_path}")
+    entry = entries[entry_index]
+    if not isinstance(entry, dict):
+        raise ChangeAdjustmentError(f"Entry is not an object: {change.field_path}")
+    bullets = _string_list_at(entry, "description")
+    if bullets is None:
+        raise ChangeAdjustmentError(f"{change.field_path} is not a list")
+
+    if change.change_type == "removed":
+        if not accepted and change.original_value:
+            insert_at = _original_bullet_index(
+                original, key, entry_index, change.original_value
+            )
+            if insert_at is None or insert_at > len(bullets):
+                bullets.append(change.original_value)
+            else:
+                bullets.insert(insert_at, change.original_value)
+        return
+
+    target = change.new_value
+    if not target:
+        return
+    if not accepted:
+        if change.change_type == "modified" and change.original_value is not None:
+            _replace_first(bullets, target, change.original_value)
+        else:
+            _remove_first(bullets, target)
+        return
+    if edited_value is not None and edited_value != target:
+        if edited_value:
+            _replace_first(bullets, target, edited_value)
+        else:
+            _remove_first(bullets, target)
+
+
+def _revert_entry_change(
+    resume: dict[str, Any],
+    original: dict[str, Any],
+    change: ResumeFieldDiff,
+    key: str,
+    entry_index: int,
+    pending_deletions: dict[str, list[int]],
+) -> None:
+    """Undo a whole-entry add/remove/modify.
+
+    Entry-level diffs compare every field *except* ``description`` (bullets are
+    diffed separately), so reverting a modification restores the original
+    metadata while keeping whatever bullet decisions the user made.
+    """
+    improved_entries = resume.get(key)
+    original_entries = original.get(key)
+    if not isinstance(improved_entries, list):
+        raise ChangeAdjustmentError(f"{key} is not a list")
+    if not isinstance(original_entries, list):
+        original_entries = []
+
+    if change.change_type == "added":
+        # Added entries only ever appear at the tail; batch the deletions so
+        # earlier indices stay valid while the rest of the adjustments apply.
+        pending_deletions.setdefault(key, []).append(entry_index)
+        return
+
+    if change.change_type == "removed":
+        if entry_index < len(original_entries):
+            restored = copy.deepcopy(original_entries[entry_index])
+            if entry_index <= len(improved_entries):
+                improved_entries.insert(entry_index, restored)
+            else:
+                improved_entries.append(restored)
+        return
+
+    # modified
+    if entry_index >= len(original_entries) or entry_index >= len(improved_entries):
+        raise ChangeAdjustmentError(f"Missing entry for path: {change.field_path}")
+    restored = copy.deepcopy(original_entries[entry_index])
+    current = improved_entries[entry_index]
+    if isinstance(current, dict) and "description" in current:
+        restored["description"] = current["description"]
+    improved_entries[entry_index] = restored
+
+
+def apply_change_adjustments(
+    original: dict[str, Any],
+    improved: dict[str, Any],
+    changes: list[ResumeFieldDiff],
+    adjustments: list[Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Replay the user's per-change decisions on top of a previewed resume.
+
+    Args:
+        original: The master resume's structured data (source of truth for reverts).
+        improved: The previewed, LLM-tailored resume data.
+        changes: ``calculate_resume_diff(original, improved)``'s change list.
+        adjustments: ``ChangeAdjustment`` records; each ``index`` addresses
+            ``changes``. Omitted changes are accepted verbatim.
+
+    Returns:
+        (adjusted resume data, warnings) — never mutates ``improved``.
+
+    Raises:
+        ChangeAdjustmentError: An adjustment points at a missing index, does not
+            match the recomputed change, or targets an unsupported field path.
+    """
+    result = copy.deepcopy(improved)
+    warnings: list[str] = []
+    if not adjustments:
+        return result, warnings
+
+    pending_deletions: dict[str, list[int]] = {}
+    entry_reverts: list[tuple[ResumeFieldDiff, str, int]] = []
+
+    seen_indices: set[int] = set()
+    for adjustment in adjustments:
+        index = adjustment.index
+        if index >= len(changes):
+            raise ChangeAdjustmentError(
+                f"Change {index} is outside the previewed change list"
+            )
+        if index in seen_indices:
+            raise ChangeAdjustmentError(f"Duplicate adjustment for change {index}")
+        seen_indices.add(index)
+
+        change = changes[index]
+        if not _adjustment_matches(change, adjustment):
+            raise ChangeAdjustmentError(
+                f"Change {index} no longer matches the previewed change"
+            )
+
+        accepted = adjustment.accepted
+        edited_value = adjustment.edited_value
+        if accepted and edited_value is None:
+            continue  # Accepted as previewed — nothing to replay.
+
+        field_path = change.field_path
+
+        if field_path == "summary":
+            if not accepted:
+                _set_nested_string(result, field_path, change.original_value or "")
+            elif edited_value is not None:
+                _set_nested_string(result, field_path, edited_value)
+            continue
+
+        set_like = _SET_LIKE_LIST_PATHS.get(field_path)
+        if set_like is not None:
+            _apply_set_like_adjustment(
+                result, change, accepted, edited_value, set_like[0], set_like[1]
+            )
+            continue
+
+        description_match = _ENTRY_DESCRIPTION_PATH_RE.match(field_path)
+        if description_match is not None:
+            key = description_match.group(1)
+            entry_index = int(description_match.group(2))
+            if change.field_type == "description":
+                _apply_bullet_adjustment(
+                    result, original, change, accepted, edited_value, key, entry_index
+                )
+            else:
+                # A single-string description (education entries).
+                if not accepted:
+                    _set_nested_string(result, field_path, change.original_value or "")
+                elif edited_value is not None:
+                    _set_nested_string(result, field_path, edited_value)
+            continue
+
+        entry_match = _ENTRY_PATH_RE.match(field_path)
+        if entry_match is not None:
+            if accepted:
+                # Entry-level diffs render as a formatted multi-field label, so
+                # there is nothing coherent to write an edited string back into.
+                warnings.append(
+                    f"Edits to whole entries are not supported ({field_path}); "
+                    "the previewed entry was kept."
+                )
+                continue
+            entry_reverts.append(
+                (change, entry_match.group(1), int(entry_match.group(2)))
+            )
+            continue
+
+        raise ChangeAdjustmentError(f"Unsupported change path: {field_path}")
+
+    # Structural entry reverts run last so the index-addressed work above sees
+    # the previewed list shape. Re-insertions ascend; deletions descend.
+    for change, key, entry_index in sorted(entry_reverts, key=lambda item: item[2]):
+        _revert_entry_change(
+            result, original, change, key, entry_index, pending_deletions
+        )
+
+    for key, indices in pending_deletions.items():
+        entries = result.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry_index in sorted(indices, reverse=True):
+            if entry_index < len(entries):
+                del entries[entry_index]
+
+    return result, warnings
+
+
+# ---------------------------------------------------------------------------
+# Re-deciding a past tailoring session (builder Tailor tab)
+#
+# The modal's version above works forward from a preview. Here the changes are
+# already applied to a saved resume, so a decision is a *transition*: whatever
+# value the change currently contributes gets swapped for whatever the new
+# decision asks for. Modelling it that way makes untick/re-tick/edit/re-edit all
+# the same operation, and makes re-toggling idempotent.
+# ---------------------------------------------------------------------------
+
+
+def _decided_value(
+    change: ResumeFieldDiff | Any, accepted: bool, edited_value: str | None
+) -> str | None:
+    """The text a change contributes to the resume under a given decision.
+
+    ``None`` means "contributes nothing" — an accepted removal, or a rejected
+    addition. That uniformity is what lets one transition routine cover
+    add/remove/modify without branching on ``change_type``.
+    """
+    if accepted:
+        if edited_value is not None:
+            return edited_value or None
+        return change.new_value
+    return change.original_value
+
+
+def _transition_string_field(
+    resume: dict[str, Any],
+    change: ResumeFieldDiff | Any,
+    previous: str | None,
+    desired: str | None,
+) -> str | None:
+    """Swap a scalar field (summary, an education entry's description)."""
+    current, resolved = _resolve_path(resume, change.field_path)
+    if not resolved:
+        return f"Could not find {change.field_path} in the resume; skipped."
+    current_text = (current or "").strip() if isinstance(current, str) else ""
+    if current_text != (previous or "").strip():
+        return (
+            f"{change.field_path} was edited since tailoring; left it as it is."
+        )
+    _set_nested_string(resume, change.field_path, desired or "")
+    return None
+
+
+def _transition_list_item(
+    items: list[str],
+    previous: str | None,
+    desired: str | None,
+    *,
+    casefold: bool,
+    label: str,
+) -> str | None:
+    """Swap one entry inside a string list (skills, bullets, certs, …)."""
+    replace = _replace_first_casefold if casefold else _replace_first
+    remove = _remove_first_casefold if casefold else _remove_first
+    contains = (
+        _contains_casefold if casefold else (lambda haystack, needle: needle in haystack)
+    )
+
+    if previous is None and desired is None:
+        return None
+    if previous is None:
+        if not contains(items, desired):
+            items.append(desired)
+        return None
+    if desired is None:
+        # A failed removal means the value is already gone — the user deleted or
+        # reworded it by hand. The desired state (absent) holds either way, so
+        # this is a success, not something to warn about.
+        remove(items, previous)
+        return None
+    if previous == desired:
+        return None
+    if not replace(items, previous, desired):
+        if contains(items, desired):
+            return None  # Already in the desired state — nothing to do.
+        return f"{label} was edited since tailoring; left it as it is."
+    return None
+
+
+def apply_history_adjustments(
+    resume_data: dict[str, Any],
+    changes: list[Any],
+    adjustments: list[Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+    """Re-decide changes from a past tailoring session against a saved resume.
+
+    Args:
+        resume_data: The resume as it stands now (the builder's live copy).
+        changes: The history entry's recorded changes, each carrying the
+            decision currently in force (``accepted`` / ``edited_value``).
+        adjustments: New decisions, addressed by ``index`` into ``changes``.
+
+    Returns:
+        (updated resume data, updated change records, warnings). Never mutates
+        its arguments.
+
+    Raises:
+        ChangeAdjustmentError: An adjustment points outside the recorded list,
+            repeats an index, or describes a different change than the one
+            recorded at that index.
+    """
+    result = copy.deepcopy(resume_data)
+    updated_changes = [
+        change.model_dump() if hasattr(change, "model_dump") else dict(change)
+        for change in changes
+    ]
+    warnings: list[str] = []
+
+    seen: set[int] = set()
+    for adjustment in adjustments:
+        index = adjustment.index
+        if index >= len(changes):
+            raise ChangeAdjustmentError(
+                f"Change {index} is outside the recorded change list"
+            )
+        if index in seen:
+            raise ChangeAdjustmentError(f"Duplicate adjustment for change {index}")
+        seen.add(index)
+
+        change = changes[index]
+        if not _adjustment_matches(change, adjustment):
+            raise ChangeAdjustmentError(
+                f"Change {index} no longer matches the recorded change"
+            )
+
+        previous = _decided_value(
+            change, getattr(change, "accepted", True), getattr(change, "edited_value", None)
+        )
+        desired = _decided_value(change, adjustment.accepted, adjustment.edited_value)
+
+        warning: str | None = None
+        if previous != desired:
+            field_path = change.field_path
+
+            if field_path == "summary":
+                warning = _transition_string_field(result, change, previous, desired)
+            elif field_path in _SET_LIKE_LIST_PATHS:
+                parent_key, list_key = _SET_LIKE_LIST_PATHS[field_path]
+                parent = result.get(parent_key)
+                if not isinstance(parent, dict):
+                    parent = {}
+                    result[parent_key] = parent
+                items = _string_list_at(parent, list_key)
+                if items is None:
+                    warning = f"{field_path} is not a list; skipped."
+                else:
+                    warning = _transition_list_item(
+                        items, previous, desired, casefold=True, label=field_path
+                    )
+            else:
+                description_match = _ENTRY_DESCRIPTION_PATH_RE.match(field_path)
+                if description_match is not None and change.field_type == "description":
+                    key = description_match.group(1)
+                    entry_index = int(description_match.group(2))
+                    entries = result.get(key)
+                    if not isinstance(entries, list) or entry_index >= len(entries):
+                        warning = f"Could not find {field_path}; skipped."
+                    else:
+                        entry = entries[entry_index]
+                        bullets = (
+                            _string_list_at(entry, "description")
+                            if isinstance(entry, dict)
+                            else None
+                        )
+                        if bullets is None:
+                            warning = f"{field_path} is not a list; skipped."
+                        else:
+                            warning = _transition_list_item(
+                                bullets,
+                                previous,
+                                desired,
+                                casefold=False,
+                                label=field_path,
+                            )
+                elif description_match is not None:
+                    warning = _transition_string_field(result, change, previous, desired)
+                elif _ENTRY_PATH_RE.match(field_path) is not None:
+                    # Only a formatted label was recorded for whole-entry
+                    # changes, not the structured original, so there is nothing
+                    # to restore them from after the fact.
+                    warning = (
+                        f"Whole-entry changes ({field_path}) cannot be changed "
+                        "after tailoring; left as it is."
+                    )
+                else:
+                    raise ChangeAdjustmentError(
+                        f"Unsupported change path: {field_path}"
+                    )
+
+        if warning:
+            warnings.append(warning)
+            continue  # The resume didn't move, so don't record the new decision.
+
+        updated_changes[index]["accepted"] = adjustment.accepted
+        updated_changes[index]["edited_value"] = (
+            adjustment.edited_value if adjustment.accepted else None
+        )
+
+    return result, updated_changes, warnings
 
 
 def generate_improvements(job_keywords: dict[str, Any]) -> list[dict[str, Any]]:
