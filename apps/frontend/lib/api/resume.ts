@@ -1,4 +1,8 @@
-import { ImprovedResult } from '@/components/common/resume_previewer_context';
+import {
+  ImprovedResult,
+  type ResumeDiffSummary,
+  type ResumeFieldDiff,
+} from '@/components/common/resume_previewer_context';
 import type { ResumeData } from '@/components/dashboard/resume-component';
 import { type TemplateSettings } from '@/lib/types/template-settings';
 import { type Locale } from '@/i18n/config';
@@ -22,7 +26,33 @@ interface ResumeResponse {
     title?: string | null;
     is_master?: boolean;
     template_settings?: TemplateSettings | null;
+    tailor_history?: TailorHistoryEntry[];
   };
+}
+
+/** One persisted tailoring session, backing the builder's Tailor tab. */
+export interface TailorHistoryEntry {
+  diff_summary: ResumeDiffSummary;
+  detailed_changes: ResumeFieldDiff[];
+  tailored_at: string;
+}
+
+/**
+ * A user's decision about one previewed change, echoed back at confirm time.
+ *
+ * The server re-derives the diff and matches these against it, so the
+ * field_path/change_type/original_value/new_value fields must be copied
+ * verbatim from the preview's `detailed_changes` — they are the proof that the
+ * modal and the server are talking about the same change.
+ */
+export interface ChangeAdjustment {
+  index: number;
+  field_path: string;
+  change_type: 'added' | 'removed' | 'modified';
+  original_value?: string | null;
+  new_value?: string | null;
+  accepted: boolean;
+  edited_value?: string | null;
 }
 
 /** Response from resume upload endpoint */
@@ -42,6 +72,8 @@ interface ImproveResumeConfirmRequest {
     suggestion: string;
     lineNumber?: number | null;
   }>;
+  /** Omit or leave empty to apply the preview exactly as generated. */
+  change_adjustments?: ChangeAdjustment[];
 }
 
 function normalizeResumeId(resumeId: string): string {

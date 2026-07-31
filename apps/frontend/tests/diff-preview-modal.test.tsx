@@ -109,3 +109,171 @@ describe('DiffPreviewModal', () => {
     expect(onReject).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('DiffPreviewModal — selecting and editing changes', () => {
+  const renderModal = (onConfirm = vi.fn()) => {
+    render(
+      <DiffPreviewModal
+        isOpen
+        onClose={vi.fn()}
+        onReject={vi.fn()}
+        onConfirm={onConfirm}
+        diffSummary={diffSummary}
+        detailedChanges={detailedChanges}
+      />
+    );
+    return onConfirm;
+  };
+
+  const checkboxes = () =>
+    screen.getAllByRole('checkbox', { name: 'tailor.diffModal.acceptChange' });
+
+  it('starts with every change selected and sends no adjustments', () => {
+    const onConfirm = renderModal();
+
+    expect(checkboxes()).toHaveLength(detailedChanges.length);
+    checkboxes().forEach((box) => expect(box).toBeChecked());
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.confirmButton' }));
+    // Nothing deviates from the preview, so the server applies it verbatim.
+    expect(onConfirm).toHaveBeenCalledWith([]);
+  });
+
+  it('sends a rejection for a change the user unticks', () => {
+    const onConfirm = renderModal();
+
+    fireEvent.click(checkboxes()[0]); // the summary change
+    expect(checkboxes()[0]).not.toBeChecked();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /tailor\.diffModal\.confirmSelectedButton/i })
+    );
+
+    expect(onConfirm).toHaveBeenCalledWith([
+      {
+        index: 0,
+        field_path: 'summary',
+        change_type: 'modified',
+        original_value: 'old summary',
+        new_value: 'new summary',
+        accepted: false,
+        edited_value: null,
+      },
+    ]);
+  });
+
+  it('sends the edited text when the user rewrites a change', () => {
+    const onConfirm = renderModal();
+
+    const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
+    expect(editor).toHaveValue('new summary');
+    fireEvent.change(editor, { target: { value: 'my own summary' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.confirmButton' }));
+
+    expect(onConfirm).toHaveBeenCalledWith([
+      {
+        index: 0,
+        field_path: 'summary',
+        change_type: 'modified',
+        original_value: 'old summary',
+        new_value: 'new summary',
+        accepted: true,
+        edited_value: 'my own summary',
+      },
+    ]);
+  });
+
+  it('treats an edit back to the original wording as no edit at all', () => {
+    const onConfirm = renderModal();
+
+    const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
+    fireEvent.change(editor, { target: { value: 'something else' } });
+    fireEvent.change(editor, { target: { value: 'new summary' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.confirmButton' }));
+    expect(onConfirm).toHaveBeenCalledWith([]);
+  });
+
+  it('reset restores the AI wording', () => {
+    const onConfirm = renderModal();
+
+    const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
+    fireEvent.change(editor, { target: { value: 'my own summary' } });
+    fireEvent.click(screen.getByRole('button', { name: /tailor\.diffModal\.resetEdit/i }));
+
+    expect(screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0]).toHaveValue(
+      'new summary'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.confirmButton' }));
+    expect(onConfirm).toHaveBeenCalledWith([]);
+  });
+
+  it('an unticked change is no longer editable and drops any pending edit', () => {
+    const onConfirm = renderModal();
+
+    const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
+    fireEvent.change(editor, { target: { value: 'my own summary' } });
+    fireEvent.click(checkboxes()[0]);
+
+    // The textarea is replaced by struck-through text once excluded.
+    expect(screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })).toHaveLength(1);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /tailor\.diffModal\.confirmSelectedButton/i })
+    );
+    expect(onConfirm).toHaveBeenCalledWith([
+      expect.objectContaining({ index: 0, accepted: false, edited_value: null }),
+    ]);
+  });
+
+  it('deselect all rejects every change; select all restores them', () => {
+    const onConfirm = renderModal();
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.deselectAll' }));
+    checkboxes().forEach((box) => expect(box).not.toBeChecked());
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.selectAll' }));
+    checkboxes().forEach((box) => expect(box).toBeChecked());
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.diffModal.confirmButton' }));
+    expect(onConfirm).toHaveBeenCalledWith([]);
+  });
+
+  it('the missing-diff fallback confirms with no adjustments', () => {
+    const onConfirm = vi.fn();
+    render(<DiffPreviewModal isOpen onClose={vi.fn()} onReject={vi.fn()} onConfirm={onConfirm} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'tailor.missingDiffDialog.confirmLabel' }));
+    expect(onConfirm).toHaveBeenCalledWith([]);
+  });
+
+  it('does not offer editing for whole-entry changes', () => {
+    render(
+      <DiffPreviewModal
+        isOpen
+        onClose={vi.fn()}
+        onReject={vi.fn()}
+        onConfirm={vi.fn()}
+        diffSummary={diffSummary}
+        detailedChanges={[
+          {
+            field_path: 'workExperience[2]',
+            field_type: 'experience',
+            change_type: 'added',
+            new_value: 'Consultant at Freelance',
+            confidence: 'medium',
+          },
+        ]}
+      />
+    );
+
+    // Selectable...
+    expect(checkboxes()).toHaveLength(1);
+    // ...but there is nothing coherent to type into for a whole entry.
+    expect(
+      screen.queryByRole('textbox', { name: 'tailor.diffModal.editChange' })
+    ).not.toBeInTheDocument();
+  });
+});

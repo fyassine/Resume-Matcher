@@ -108,6 +108,25 @@ GET  /api/v1/applications        # Kanban tracker: grouped list (+ POST/PATCH/DE
 services; services call `app/llm.py`; persistence goes through the async `db` facade.
 `/improve/confirm` also best-effort auto-creates an `applied` card in the tracker.
 
+**Selective apply.** `/improve/confirm` accepts an optional `change_adjustments: [...]`
+alongside `improved_data`. Each entry addresses one change from the preview's
+`detailed_changes` by `index`, echoes that change's
+`field_path`/`change_type`/`original_value`/`new_value`, and carries `accepted`
+(untick to drop it) plus an optional `edited_value` (rewrite its text). The
+preview-hash gate still runs against the *unmodified* `improved_data`, so the LLM
+output is verified first; only then does
+`improver.apply_change_adjustments()` replay the decisions server-side against the
+recomputed diff. An adjustment whose echoed fields don't match the recomputed
+change → 400 (a stale modal can't redirect a decision onto another field). Whole-entry
+paths (`workExperience[0]`) are selectable but not editable — they render as a
+formatted multi-field label with no single string to write back.
+
+**Tailor history.** Confirm stores the *applied* diff on the new resume
+(`resumes.tailor_history`, JSON list, newest first) and `GET /resumes` returns it, so
+the builder's Tailor tab is server-backed like the cover letter rather than
+localStorage-only. New columns on existing databases are added by
+`db_engine._ADDED_COLUMNS` (`create_all` only creates missing *tables*).
+
 ## Error Handling
 
 Log details server-side, generic messages to clients:

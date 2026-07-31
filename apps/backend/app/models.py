@@ -43,6 +43,9 @@ class Resume(Base):
     cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
     outreach_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Ordered list (newest first) of applied tailoring diffs, backing the
+    # builder's Tailor tab. Nullable so pre-existing rows read as "no history".
+    tailor_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # original_markdown has *absence* semantics in the TinyDB era: the key was
     # omitted entirely when None. The facade reproduces that by only emitting
     # the key when this column is non-null.

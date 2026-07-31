@@ -253,3 +253,93 @@ class TestStatsAndReset:
         assert stats["has_master_resume"] is False
         # Applications are cleared too (no orphans after a full reset).
         assert await db.list_applications() == []
+
+
+class TestSchemaMigration:
+    """``create_all`` only creates missing *tables*, so columns added after the
+    initial schema shipped need an explicit ALTER. Every user's database
+    predates ``resumes.tailor_history``; without the ALTER, reading any resume
+    raises OperationalError."""
+
+    @staticmethod
+    def _legacy_resumes_table(path):
+        """Build the pre-tailor_history ``resumes`` schema with one row in it."""
+        from sqlalchemy import create_engine
+
+        engine = create_engine(f"sqlite:///{path}")
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "CREATE TABLE resumes ("
+                " resume_id TEXT PRIMARY KEY, content TEXT, content_type TEXT,"
+                " filename TEXT, is_master BOOLEAN, parent_id TEXT, processed_data JSON,"
+                " processing_status TEXT, cover_letter TEXT, outreach_message TEXT,"
+                " title TEXT, original_markdown TEXT, created_at TEXT, updated_at TEXT)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO resumes (resume_id, content, content_type, is_master,"
+                " processing_status) VALUES ('legacy-1', 'hello', 'md', 1, 'ready')"
+            )
+        engine.dispose()
+
+    def test_adds_tailor_history_to_an_existing_database(self, tmp_path):
+        from app.db_engine import init_models_sync, make_sync_engine
+
+        db_path = tmp_path / "legacy.db"
+        self._legacy_resumes_table(db_path)
+
+        engine = make_sync_engine(db_path)
+        with engine.connect() as conn:
+            columns = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(resumes)")}
+        assert "tailor_history" not in columns, "fixture must start without the column"
+
+        init_models_sync(engine)
+
+        with engine.connect() as conn:
+            columns = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(resumes)")}
+            rows = conn.exec_driver_sql(
+                "SELECT resume_id, content, tailor_history FROM resumes"
+            ).fetchall()
+        assert "tailor_history" in columns
+        # The pre-existing row survives, defaulting to "no history".
+        assert rows == [("legacy-1", "hello", None)]
+        engine.dispose()
+
+    def test_migration_is_idempotent(self, tmp_path):
+        """Startup runs it on every boot; a second pass must not raise."""
+        from app.db_engine import init_models_sync, make_sync_engine
+
+        db_path = tmp_path / "legacy.db"
+        self._legacy_resumes_table(db_path)
+
+        engine = make_sync_engine(db_path)
+        init_models_sync(engine)
+        init_models_sync(engine)
+
+        with engine.connect() as conn:
+            columns = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(resumes)")]
+        assert columns.count("tailor_history") == 1
+        engine.dispose()
+
+    async def test_fresh_database_round_trips_tailor_history(self, db):
+        """A resume created with history reads it back through the facade."""
+        entry = {
+            "diff_summary": {
+                "total_changes": 1,
+                "skills_added": 1,
+                "skills_removed": 0,
+                "descriptions_modified": 0,
+                "certifications_added": 0,
+                "high_risk_changes": 1,
+            },
+            "detailed_changes": [],
+            "tailored_at": "2026-07-31T00:00:00+00:00",
+        }
+        created = await db.create_resume(content="{}", tailor_history=[entry])
+        assert created["tailor_history"] == [entry]
+
+        fetched = await db.get_resume(created["resume_id"])
+        assert fetched["tailor_history"] == [entry]
+
+        # A resume created without history reads back as an empty list, not None.
+        plain = await db.create_resume(content="{}")
+        assert (await db.get_resume(plain["resume_id"]))["tailor_history"] == []

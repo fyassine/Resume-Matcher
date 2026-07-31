@@ -127,6 +127,7 @@ class Database:
             "cover_letter": row.cover_letter,
             "outreach_message": row.outreach_message,
             "title": row.title,
+            "tailor_history": row.tailor_history or [],
             "created_at": row.created_at,
             "updated_at": row.updated_at,
         }
@@ -191,6 +192,7 @@ class Database:
         outreach_message: str | None = None,
         title: str | None = None,
         original_markdown: str | None = None,
+        tailor_history: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Create a new resume entry.
 
@@ -213,6 +215,7 @@ class Database:
                     outreach_message=outreach_message,
                     title=title,
                     original_markdown=original_markdown,
+                    tailor_history=tailor_history,
                     created_at=now,
                     updated_at=now,
                 )
@@ -231,6 +234,7 @@ class Database:
             "cover_letter": cover_letter,
             "outreach_message": outreach_message,
             "title": title,
+            "tailor_history": tailor_history or [],
             "created_at": now,
             "updated_at": now,
         }

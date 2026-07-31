@@ -59,6 +59,31 @@ def make_sync_engine(path: Path) -> Engine:
     return engine
 
 
+#: Columns added to existing tables after the initial schema shipped.
+#: ``create_all`` only creates missing *tables*, so already-provisioned
+#: databases need an explicit ``ADD COLUMN``. Keep entries append-only and
+#: nullable — SQLite cannot add a NOT NULL column without a default.
+_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("resumes", "tailor_history", "JSON"),
+)
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    """Apply the append-only ``ADD COLUMN`` list (idempotent)."""
+    with engine.begin() as connection:
+        for table, column, column_type in _ADDED_COLUMNS:
+            rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            if not rows:
+                continue  # Table absent — create_all will build it in full.
+            existing = {row[1] for row in rows}
+            if column in existing:
+                continue
+            connection.exec_driver_sql(
+                f"ALTER TABLE {table} ADD COLUMN {column} {column_type}"
+            )
+
+
 def init_models_sync(engine: Engine) -> None:
     """Create all tables (idempotent) using a sync engine connection."""
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)

@@ -1,11 +1,17 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AlertTriangle, CheckCircle, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslations } from '@/lib/i18n';
-import { DiffSummaryCards, DiffChangeSections } from '@/components/tailor/diff-helpers';
+import {
+  DiffSummaryCards,
+  DiffChangeSections,
+  isChangeEditable,
+  type ChangeSelectionState,
+} from '@/components/tailor/diff-helpers';
+import type { ChangeAdjustment } from '@/lib/api/resume';
 import type {
   ResumeDiffSummary,
   ResumeFieldDiff,
@@ -16,7 +22,8 @@ interface DiffPreviewModalProps {
   isConfirming?: boolean;
   onClose: () => void;
   onReject: () => void;
-  onConfirm: () => void;
+  /** Receives the user's per-change decisions; empty means "apply as previewed". */
+  onConfirm: (adjustments: ChangeAdjustment[]) => void;
   diffSummary?: ResumeDiffSummary;
   detailedChanges?: ResumeFieldDiff[];
   errorMessage?: string;
@@ -36,6 +43,99 @@ export function DiffPreviewModal({
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['summary', 'skills', 'descriptions', 'experience'])
   );
+
+  // Per-change decisions, addressed by index into `detailedChanges`.
+  // Everything starts accepted and unedited; we only track the deviations.
+  const [rejected, setRejected] = useState<Set<number>>(new Set());
+  const [edits, setEdits] = useState<Map<number, string>>(new Map());
+
+  // A fresh preview (regenerate) must not inherit the previous run's ticks.
+  useEffect(() => {
+    setRejected(new Set());
+    setEdits(new Map());
+  }, [detailedChanges]);
+
+  const toggleChange = useCallback((index: number) => {
+    setRejected((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }, []);
+
+  const editChange = useCallback((index: number, value: string) => {
+    setEdits((prev) => new Map(prev).set(index, value));
+  }, []);
+
+  const resetEdit = useCallback((index: number) => {
+    setEdits((prev) => {
+      const next = new Map(prev);
+      next.delete(index);
+      return next;
+    });
+  }, []);
+
+  const setAllAccepted = useCallback(
+    (accepted: boolean) => {
+      if (accepted) {
+        setRejected(new Set());
+      } else {
+        setRejected(new Set((detailedChanges ?? []).map((_, i) => i)));
+      }
+    },
+    [detailedChanges]
+  );
+
+  const selection: ChangeSelectionState = useMemo(
+    () => ({
+      isAccepted: (index) => !rejected.has(index),
+      getEditedValue: (index) => edits.get(index) ?? null,
+      onToggle: toggleChange,
+      onEdit: editChange,
+      onResetEdit: resetEdit,
+      labels: {
+        acceptChange: t('tailor.diffModal.acceptChange'),
+        editChange: t('tailor.diffModal.editChange'),
+        resetEdit: t('tailor.diffModal.resetEdit'),
+        excluded: t('tailor.diffModal.excluded'),
+      },
+    }),
+    [rejected, edits, toggleChange, editChange, resetEdit, t]
+  );
+
+  const totalChanges = detailedChanges?.length ?? 0;
+  const selectedCount = totalChanges - rejected.size;
+
+  const handleConfirm = useCallback(() => {
+    const changes = detailedChanges ?? [];
+    const adjustments: ChangeAdjustment[] = [];
+
+    changes.forEach((change, index) => {
+      const accepted = !rejected.has(index);
+      const edited = edits.get(index);
+      // An edit only counts when the change is applied, is editable at all, and
+      // the text actually differs from what the model produced.
+      const editedValue =
+        accepted && edited !== undefined && isChangeEditable(change) && edited !== change.new_value
+          ? edited
+          : null;
+      if (accepted && editedValue === null) return; // Unchanged — the server's default.
+
+      adjustments.push({
+        index,
+        // Echoed verbatim so the server can prove we mean the same change.
+        field_path: change.field_path,
+        change_type: change.change_type,
+        original_value: change.original_value ?? null,
+        new_value: change.new_value ?? null,
+        accepted,
+        edited_value: editedValue,
+      });
+    });
+
+    onConfirm(adjustments);
+  }, [detailedChanges, rejected, edits, onConfirm]);
 
   // Elapsed timer while confirming
   const [elapsed, setElapsed] = useState(0);
@@ -83,7 +183,12 @@ export function DiffPreviewModal({
             <Button variant="outline" onClick={onClose} disabled={isConfirming} className="gap-2">
               {t('common.cancel')}
             </Button>
-            <Button variant="warning" onClick={onConfirm} disabled={isConfirming} className="gap-2">
+            <Button
+              variant="warning"
+              onClick={() => onConfirm([])}
+              disabled={isConfirming}
+              className="gap-2"
+            >
               {isConfirming ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -153,6 +258,39 @@ export function DiffPreviewModal({
           />
         </div>
 
+        {/* Selection toolbar — what will actually be applied */}
+        <div className="mt-4 border-2 border-black bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <span className="font-mono text-xs font-bold uppercase tracking-wider">
+            {t('tailor.diffModal.selectedCount', {
+              selected: selectedCount,
+              total: totalChanges,
+            })}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAllAccepted(true)}
+              disabled={isConfirming || selectedCount === totalChanges}
+            >
+              {t('tailor.diffModal.selectAll')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAllAccepted(false)}
+              disabled={isConfirming || selectedCount === 0}
+            >
+              {t('tailor.diffModal.deselectAll')}
+            </Button>
+          </div>
+        </div>
+
+        <p className="mt-2 font-mono text-[11px] text-steel-grey">
+          {'// '}
+          {t('tailor.diffModal.selectionHint')}
+        </p>
+
         {errorMessage && (
           <div className="mt-4 border-2 border-red-600 bg-red-50 p-3 font-mono text-xs text-red-700">
             {errorMessage}
@@ -177,6 +315,7 @@ export function DiffPreviewModal({
               languageChanges: t('tailor.diffModal.languageChanges'),
               awardChanges: t('tailor.diffModal.awardChanges'),
             }}
+            selection={selection}
           />
         </div>
 
@@ -191,7 +330,7 @@ export function DiffPreviewModal({
               <span className="font-mono text-xs text-steel-grey">{elapsed}s</span>
             )}
             <Button
-              onClick={onConfirm}
+              onClick={handleConfirm}
               disabled={isConfirming}
               className="gap-2 bg-success hover:bg-green-800"
             >
@@ -203,7 +342,9 @@ export function DiffPreviewModal({
               ) : (
                 <>
                   <CheckCircle className="w-4 h-4" />
-                  {t('tailor.diffModal.confirmButton')}
+                  {selectedCount === totalChanges
+                    ? t('tailor.diffModal.confirmButton')
+                    : t('tailor.diffModal.confirmSelectedButton', { count: selectedCount })}
                 </>
               )}
             </Button>

@@ -40,6 +40,7 @@ from app.schemas import (
     ResumeSummary,
     ResumeUploadResponse,
     RawResume,
+    TailorHistoryEntry,
     TemplateSettings,
     UpdateApplicationStatusRequest,
     UpdateCoverLetterRequest,
@@ -52,6 +53,8 @@ from datetime import datetime, timezone
 from app.services.parser import parse_document, parse_resume_to_json, restore_dates_from_markdown
 from app.services.improver import (
     MONTH_PATTERN,
+    ChangeAdjustmentError,
+    apply_change_adjustments,
     apply_diffs,
     extract_job_keywords,
     generate_improvements,
@@ -804,6 +807,15 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
         except Exception:
             logger.warning("Discarding invalid stored template_settings for resume %s", resume_id)
 
+    tailor_history: list[TailorHistoryEntry] = []
+    for raw_entry in resume.get("tailor_history") or []:
+        try:
+            tailor_history.append(TailorHistoryEntry.model_validate(raw_entry))
+        except Exception:
+            logger.warning(
+                "Discarding invalid tailor_history entry for resume %s", resume_id
+            )
+
     return ResumeFetchResponse(
         request_id=str(uuid4()),
         data=ResumeFetchData(
@@ -815,6 +827,7 @@ async def get_resume(resume_id: str = Query(...)) -> ResumeFetchResponse:
             parent_id=resume.get("parent_id"),
             title=resume.get("title"),
             template_settings=template_settings,
+            tailor_history=tailor_history,
         ),
     )
 
@@ -1292,6 +1305,79 @@ async def improve_resume_confirm_endpoint(
         if diff_error:
             response_warnings.append(f"Could not calculate changes: {diff_error}")
 
+        # The hash above proves improved_data is exactly what we previewed. Only
+        # now do we replay the user's per-change accept/reject/edit decisions,
+        # server-side, against the diff we just recomputed — so a client can
+        # never hand us an arbitrary resume body.
+        if request.change_adjustments:
+            stage = "apply_change_adjustments"
+            if detailed_changes is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Changes could not be recomputed for this resume. "
+                        "Please retry preview."
+                    ),
+                )
+            original_data_for_adjustments = _get_original_resume_data(resume)
+            if not original_data_for_adjustments:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Original resume data is unavailable, so individual "
+                        "changes cannot be applied. Please retry preview."
+                    ),
+                )
+            try:
+                improved_data, adjustment_warnings = apply_change_adjustments(
+                    original_data_for_adjustments,
+                    improved_data,
+                    detailed_changes,
+                    request.change_adjustments,
+                )
+            except ChangeAdjustmentError as adjustment_error:
+                logger.warning(
+                    "Resume confirm rejected: change adjustments invalid for "
+                    "resume=%s job=%s: %s",
+                    request.resume_id,
+                    request.job_id,
+                    adjustment_error,
+                )
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Your change selections no longer match the preview. "
+                        "Please retry preview."
+                    ),
+                )
+            response_warnings.extend(adjustment_warnings)
+
+            # Re-normalize + re-validate: the adjusted body is what we persist.
+            improved_data = ResumeData.model_validate(improved_data).model_dump()
+            try:
+                _validate_confirm_payload(
+                    original_data_for_adjustments, improved_data
+                )
+            except ValueError as e:
+                logger.error(
+                    "Change adjustments produced personalInfo drift for "
+                    "resume=%s job=%s: %s",
+                    request.resume_id,
+                    request.job_id,
+                    e,
+                )
+                raise HTTPException(
+                    status_code=400,
+                    detail="Failed to apply your change selections. Please retry preview.",
+                )
+            improved_text = json.dumps(improved_data, indent=2)
+            diff_summary, detailed_changes, diff_error = _calculate_diff_from_resume(
+                resume,
+                improved_data,
+            )
+            if diff_error:
+                response_warnings.append(f"Could not calculate changes: {diff_error}")
+
         stage = "generate_auxiliary_messages"
         (
             cover_letter,
@@ -1308,6 +1394,18 @@ async def improve_resume_confirm_endpoint(
         response_warnings.extend(aux_warnings)
 
         stage = "create_resume"
+        # Persist the applied diff alongside the resume so the builder's Tailor
+        # tab survives a different browser / cleared storage, like every other tab.
+        tailor_history: list[dict[str, Any]] = []
+        if diff_summary is not None:
+            tailor_history.append(
+                TailorHistoryEntry(
+                    diff_summary=diff_summary,
+                    detailed_changes=detailed_changes or [],
+                    tailored_at=datetime.now(timezone.utc).isoformat(),
+                ).model_dump()
+            )
+
         tailored_resume = await db.create_resume(
             content=improved_text,
             content_type="json",
@@ -1319,6 +1417,7 @@ async def improve_resume_confirm_endpoint(
             cover_letter=cover_letter,
             outreach_message=outreach_message,
             title=title,
+            tailor_history=tailor_history,
         )
 
         improvements_payload = [imp.model_dump() for imp in request.improvements]
@@ -1345,7 +1444,9 @@ async def improve_resume_confirm_endpoint(
                 request_id=request_id,
                 resume_id=tailored_resume["resume_id"],
                 job_id=request.job_id,
-                resume_preview=request.improved_data,
+                # improved_data, not request.improved_data — the user's change
+                # selections may have been applied on top of the preview.
+                resume_preview=ResumeData.model_validate(improved_data),
                 improvements=request.improvements,
                 markdownOriginal=resume["content"],
                 markdownImproved=improved_text,

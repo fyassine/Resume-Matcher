@@ -505,6 +505,7 @@ class ResumeFetchData(BaseModel):
     parent_id: str | None = None  # For determining if resume is tailored
     title: str | None = None
     template_settings: TemplateSettings | None = None
+    tailor_history: list["TailorHistoryEntry"] = Field(default_factory=list)
 
 
 class ResumeFetchResponse(BaseModel):
@@ -603,6 +604,44 @@ class ResumeDiffSummary(BaseModel):
     high_risk_changes: int  # High-risk additions
 
 
+class ChangeAdjustment(BaseModel):
+    """A user's decision about one previewed change.
+
+    Sent by the diff-preview modal at confirm time so the user can reject
+    individual changes or rewrite the text a change produced. Only changes the
+    user actually altered need an entry; anything omitted is accepted verbatim.
+
+    ``index`` points into the ``detailed_changes`` list the preview returned.
+    The echoed ``field_path``/``change_type``/``original_value``/``new_value``
+    let the server verify the client is describing the same change it
+    recomputed, so a stale modal can't silently rewrite the wrong field.
+    """
+
+    index: int = Field(ge=0, description="Position in the preview's detailed_changes")
+    field_path: str
+    change_type: Literal["added", "removed", "modified"]
+    original_value: str | None = None
+    new_value: str | None = None
+    accepted: bool = True
+    edited_value: str | None = Field(
+        default=None,
+        description="Replacement text for an accepted change; ignored when rejected.",
+    )
+
+
+class TailorHistoryEntry(BaseModel):
+    """One persisted tailoring session's diff, shown in the builder Tailor tab."""
+
+    diff_summary: ResumeDiffSummary
+    detailed_changes: list[ResumeFieldDiff] = Field(default_factory=list)
+    tailored_at: str
+
+
+# ResumeFetchData references TailorHistoryEntry as a forward ref because the
+# diff models it depends on are declared further down this module.
+ResumeFetchData.model_rebuild()
+
+
 class RefinementStats(BaseModel):
     """Statistics from the multi-pass refinement process."""
 
@@ -670,6 +709,13 @@ class ImproveResumeConfirmRequest(BaseModel):
     job_id: str
     improved_data: ResumeData
     improvements: list[ImprovementSuggestion]
+    change_adjustments: list[ChangeAdjustment] = Field(
+        default_factory=list,
+        description=(
+            "Per-change accept/reject/edit decisions applied on top of "
+            "improved_data. Empty means 'apply the preview as-is'."
+        ),
+    )
 
 
 # Config Models

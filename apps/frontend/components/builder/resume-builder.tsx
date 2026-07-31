@@ -387,7 +387,9 @@ const ResumeBuilderContent = () => {
     }
   }, [resumeId]);
 
-  // Load tailor diff history from localStorage.
+  // Seed the tailor history from the legacy localStorage log so resumes
+  // tailored before it moved server-side still show their sessions. The API
+  // load above overwrites this whenever the server has a record.
   useEffect(() => {
     if (!resumeId || typeof window === 'undefined') {
       setTailorDiffHistory([]);
@@ -474,6 +476,12 @@ const ResumeBuilderContent = () => {
           }
           if (data.outreach_message) {
             setOutreachMessage(data.outreach_message);
+          }
+          // Tailor history is server-persisted (like the cover letter), so the
+          // Tailor tab survives a cleared cache or a different browser. It wins
+          // over the legacy localStorage copy the effect below may have set.
+          if (data.tailor_history && data.tailor_history.length > 0) {
+            setTailorDiffHistory(data.tailor_history as TailorDiffEntry[]);
           }
           // Prefer processed_resume if available
           if (data.processed_resume) {

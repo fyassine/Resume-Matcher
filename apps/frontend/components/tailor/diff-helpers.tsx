@@ -1,10 +1,57 @@
 'use client';
 
-import { ChevronDown, ChevronRight, AlertTriangle } from 'lucide-react';
+import { ChevronDown, ChevronRight, AlertTriangle, Pencil, RotateCcw } from 'lucide-react';
 import type {
   ResumeDiffSummary,
   ResumeFieldDiff,
 } from '@/components/common/resume_previewer_context';
+
+// ---------------------------------------------------------------------------
+// Selection / editing contract
+//
+// The diff views are used in two modes: read-only (the builder's Tailor tab,
+// showing past sessions) and interactive (the tailor preview modal, where the
+// user picks which changes to apply and can rewrite them first). Passing a
+// `selection` prop switches on the interactive controls; omitting it keeps the
+// original read-only rendering.
+// ---------------------------------------------------------------------------
+
+export interface ChangeSelectionState {
+  /** Whether the change at this index will be applied. */
+  isAccepted: (index: number) => boolean;
+  /** The user's replacement text, or null when the model's text is unchanged. */
+  getEditedValue: (index: number) => string | null;
+  onToggle: (index: number) => void;
+  onEdit: (index: number, value: string) => void;
+  /** Discard the user's edit and go back to the model's wording. */
+  onResetEdit: (index: number) => void;
+  labels: {
+    acceptChange: string;
+    editChange: string;
+    resetEdit: string;
+    excluded: string;
+  };
+}
+
+/** An entry paired with its position in the unfiltered `detailed_changes` list.
+ *  Adjustments are addressed by that position, so it must survive grouping. */
+interface IndexedChange {
+  change: ResumeFieldDiff;
+  index: number;
+}
+
+/**
+ * Whole-entry diffs (`workExperience[0]`, `education[1]`, …) render as a
+ * formatted multi-field label rather than a single editable string, so there is
+ * nothing coherent to write an edited value back into. They stay selectable but
+ * not editable — the backend rejects edits on these paths for the same reason.
+ */
+export function isChangeEditable(change: ResumeFieldDiff): boolean {
+  if (change.change_type === 'removed') return false; // Nothing to edit — it's a deletion.
+  if (change.field_path === 'summary') return true;
+  if (change.field_path.startsWith('additional.')) return true;
+  return change.field_path.endsWith('.description');
+}
 
 // ---------------------------------------------------------------------------
 // StatCard
@@ -37,6 +84,8 @@ export function StatCard({ label, value, variant }: StatCardProps) {
 interface ChangeSectionProps {
   title: string;
   count: number;
+  /** When selecting, how many of `count` are still ticked. */
+  selectedCount?: number;
   isExpanded: boolean;
   onToggle: () => void;
   children: React.ReactNode;
@@ -45,10 +94,16 @@ interface ChangeSectionProps {
 export function ChangeSection({
   title,
   count,
+  selectedCount,
   isExpanded,
   onToggle,
   children,
 }: ChangeSectionProps) {
+  const label =
+    selectedCount === undefined || selectedCount === count
+      ? `${title} (${count})`
+      : `${title} (${selectedCount}/${count})`;
+
   return (
     <div className="border-2 border-black bg-white">
       <button
@@ -57,9 +112,7 @@ export function ChangeSection({
       >
         <div className="flex items-center gap-2">
           {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-          <span className="font-mono text-sm font-bold uppercase tracking-wider">
-            {title} ({count})
-          </span>
+          <span className="font-mono text-sm font-bold uppercase tracking-wider">{label}</span>
         </div>
       </button>
 
@@ -73,9 +126,12 @@ export function ChangeSection({
 // ---------------------------------------------------------------------------
 interface ChangeItemProps {
   change: ResumeFieldDiff;
+  /** Position in the unfiltered detailed_changes list. Required with `selection`. */
+  index?: number;
+  selection?: ChangeSelectionState;
 }
 
-export function ChangeItem({ change }: ChangeItemProps) {
+export function ChangeItem({ change, index, selection }: ChangeItemProps) {
   const typeBackgrounds = {
     added: 'bg-[#F0FDF4]',
     removed: 'bg-[#FEF2F2]',
@@ -94,23 +150,91 @@ export function ChangeItem({ change }: ChangeItemProps) {
     modified: '~',
   };
 
+  const interactive = selection !== undefined && index !== undefined;
+  const accepted = interactive ? selection.isAccepted(index) : true;
+  const editedValue = interactive ? selection.getEditedValue(index) : null;
+  const editable = interactive && isChangeEditable(change);
+  const displayValue = editedValue ?? change.new_value;
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // The modal closes on Enter otherwise (see the repo-wide textarea rule).
+    if (e.key === 'Enter') e.stopPropagation();
+  };
+
   return (
-    <div className={`p-3 border border-black ${typeBackgrounds[change.change_type]}`}>
+    <div
+      className={`p-3 border border-black ${typeBackgrounds[change.change_type]} ${
+        interactive && !accepted ? 'opacity-50' : ''
+      }`}
+    >
       <div className="flex items-start gap-2">
+        {interactive && (
+          <input
+            type="checkbox"
+            checked={accepted}
+            onChange={() => selection.onToggle(index)}
+            aria-label={selection.labels.acceptChange}
+            className="w-4 h-4 mt-0.5 shrink-0 border-2 border-black rounded-none accent-green-700 cursor-pointer"
+          />
+        )}
         <span
           className={`font-mono text-base font-bold uppercase tracking-wider ${typeGlyphColors[change.change_type]}`}
           aria-hidden="true"
         >
           {typeLabels[change.change_type]}
         </span>
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           {change.original_value && (
-            <div className="line-through text-destructive font-mono text-sm mb-1">
+            <div className="line-through text-destructive font-mono text-sm mb-1 break-words">
               {change.original_value}
             </div>
           )}
-          {change.new_value && (
-            <div className="text-ink-soft font-mono text-sm">{change.new_value}</div>
+
+          {editable && accepted ? (
+            <textarea
+              value={displayValue ?? ''}
+              onChange={(e) => selection.onEdit(index, e.target.value)}
+              onKeyDown={handleKeyDown}
+              rows={Math.min(6, Math.max(2, Math.ceil((displayValue?.length ?? 0) / 70)))}
+              aria-label={selection.labels.editChange}
+              className="w-full font-mono text-sm text-ink bg-white border border-black rounded-none p-2 resize-y focus:outline-none focus:border-primary focus:ring-0"
+            />
+          ) : (
+            displayValue && (
+              <div
+                className={`text-ink-soft font-mono text-sm break-words ${
+                  interactive && !accepted ? 'line-through' : ''
+                }`}
+              >
+                {displayValue}
+              </div>
+            )
+          )}
+
+          {interactive && (
+            <div className="flex items-center gap-3 mt-1.5 min-h-[1rem]">
+              {!accepted && (
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-steel-grey">
+                  {selection.labels.excluded}
+                </span>
+              )}
+              {editable && accepted && editedValue !== null && (
+                <button
+                  type="button"
+                  onClick={() => selection.onResetEdit(index)}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-primary hover:underline"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  {selection.labels.resetEdit}
+                </button>
+              )}
+              {editable && accepted && editedValue === null && (
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-steel-grey">
+                  <Pencil className="w-3 h-3" />
+                  {selection.labels.editChange}
+                </span>
+              )}
+            </div>
           )}
         </div>
         {change.change_type === 'added' && change.confidence === 'high' && (
@@ -140,156 +264,68 @@ interface DiffChangeSectionsProps {
     languageChanges: string;
     awardChanges: string;
   };
+  /** Present only in the interactive tailor modal; omit for read-only views. */
+  selection?: ChangeSelectionState;
 }
+
+/** Render order + the expand-state key each group toggles under. */
+const SECTION_ORDER: ReadonlyArray<{
+  fieldType: ResumeFieldDiff['field_type'];
+  sectionKey: string;
+  labelKey: keyof DiffChangeSectionsProps['labels'];
+}> = [
+  { fieldType: 'summary', sectionKey: 'summary', labelKey: 'summaryChanges' },
+  { fieldType: 'skill', sectionKey: 'skills', labelKey: 'skillChanges' },
+  { fieldType: 'experience', sectionKey: 'experience', labelKey: 'experienceChanges' },
+  { fieldType: 'research', sectionKey: 'research', labelKey: 'researchChanges' },
+  { fieldType: 'description', sectionKey: 'descriptions', labelKey: 'descriptionChanges' },
+  { fieldType: 'education', sectionKey: 'education', labelKey: 'educationChanges' },
+  { fieldType: 'project', sectionKey: 'project', labelKey: 'projectChanges' },
+  { fieldType: 'certification', sectionKey: 'certifications', labelKey: 'certificationChanges' },
+  { fieldType: 'language', sectionKey: 'languages', labelKey: 'languageChanges' },
+  { fieldType: 'award', sectionKey: 'awards', labelKey: 'awardChanges' },
+];
 
 export function DiffChangeSections({
   detailedChanges,
   expandedSections,
   onToggleSection,
   labels,
+  selection,
 }: DiffChangeSectionsProps) {
-  const summaryChanges = detailedChanges.filter((c) => c.field_type === 'summary');
-  const skillChanges = detailedChanges.filter((c) => c.field_type === 'skill');
-  const descChanges = detailedChanges.filter((c) => c.field_type === 'description');
-  const certChanges = detailedChanges.filter((c) => c.field_type === 'certification');
-  const experienceChanges = detailedChanges.filter((c) => c.field_type === 'experience');
-  const researchChanges = detailedChanges.filter((c) => c.field_type === 'research');
-  const educationChanges = detailedChanges.filter((c) => c.field_type === 'education');
-  const projectChanges = detailedChanges.filter((c) => c.field_type === 'project');
-  const languageChanges = detailedChanges.filter((c) => c.field_type === 'language');
-  const awardChanges = detailedChanges.filter((c) => c.field_type === 'award');
+  // Group by field_type while keeping each change's position in the
+  // unfiltered array — adjustments are addressed by that index.
+  const groups = new Map<ResumeFieldDiff['field_type'], IndexedChange[]>();
+  detailedChanges.forEach((change, index) => {
+    const bucket = groups.get(change.field_type);
+    if (bucket) bucket.push({ change, index });
+    else groups.set(change.field_type, [{ change, index }]);
+  });
 
   return (
     <div className="space-y-4">
-      {summaryChanges.length > 0 && (
-        <ChangeSection
-          title={labels.summaryChanges}
-          count={summaryChanges.length}
-          isExpanded={expandedSections.has('summary')}
-          onToggle={() => onToggleSection('summary')}
-        >
-          {summaryChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
+      {SECTION_ORDER.map(({ fieldType, sectionKey, labelKey }) => {
+        const entries = groups.get(fieldType);
+        if (!entries || entries.length === 0) return null;
+        const selectedCount = selection
+          ? entries.filter(({ index }) => selection.isAccepted(index)).length
+          : undefined;
 
-      {skillChanges.length > 0 && (
-        <ChangeSection
-          title={labels.skillChanges}
-          count={skillChanges.length}
-          isExpanded={expandedSections.has('skills')}
-          onToggle={() => onToggleSection('skills')}
-        >
-          {skillChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {experienceChanges.length > 0 && (
-        <ChangeSection
-          title={labels.experienceChanges}
-          count={experienceChanges.length}
-          isExpanded={expandedSections.has('experience')}
-          onToggle={() => onToggleSection('experience')}
-        >
-          {experienceChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {researchChanges.length > 0 && (
-        <ChangeSection
-          title={labels.researchChanges}
-          count={researchChanges.length}
-          isExpanded={expandedSections.has('research')}
-          onToggle={() => onToggleSection('research')}
-        >
-          {researchChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {descChanges.length > 0 && (
-        <ChangeSection
-          title={labels.descriptionChanges}
-          count={descChanges.length}
-          isExpanded={expandedSections.has('descriptions')}
-          onToggle={() => onToggleSection('descriptions')}
-        >
-          {descChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {educationChanges.length > 0 && (
-        <ChangeSection
-          title={labels.educationChanges}
-          count={educationChanges.length}
-          isExpanded={expandedSections.has('education')}
-          onToggle={() => onToggleSection('education')}
-        >
-          {educationChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {projectChanges.length > 0 && (
-        <ChangeSection
-          title={labels.projectChanges}
-          count={projectChanges.length}
-          isExpanded={expandedSections.has('project')}
-          onToggle={() => onToggleSection('project')}
-        >
-          {projectChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {certChanges.length > 0 && (
-        <ChangeSection
-          title={labels.certificationChanges}
-          count={certChanges.length}
-          isExpanded={expandedSections.has('certifications')}
-          onToggle={() => onToggleSection('certifications')}
-        >
-          {certChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {languageChanges.length > 0 && (
-        <ChangeSection
-          title={labels.languageChanges}
-          count={languageChanges.length}
-          isExpanded={expandedSections.has('languages')}
-          onToggle={() => onToggleSection('languages')}
-        >
-          {languageChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
-
-      {awardChanges.length > 0 && (
-        <ChangeSection
-          title={labels.awardChanges}
-          count={awardChanges.length}
-          isExpanded={expandedSections.has('awards')}
-          onToggle={() => onToggleSection('awards')}
-        >
-          {awardChanges.map((change, idx) => (
-            <ChangeItem key={idx} change={change} />
-          ))}
-        </ChangeSection>
-      )}
+        return (
+          <ChangeSection
+            key={sectionKey}
+            title={labels[labelKey]}
+            count={entries.length}
+            selectedCount={selectedCount}
+            isExpanded={expandedSections.has(sectionKey)}
+            onToggle={() => onToggleSection(sectionKey)}
+          >
+            {entries.map(({ change, index }) => (
+              <ChangeItem key={index} change={change} index={index} selection={selection} />
+            ))}
+          </ChangeSection>
+        );
+      })}
     </div>
   );
 }

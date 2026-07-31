@@ -1531,6 +1531,385 @@ def calculate_resume_diff(
     return summary, changes
 
 
+# ---------------------------------------------------------------------------
+# Selective application of previewed changes
+#
+# The diff-preview modal lets the user reject individual changes and rewrite the
+# text a change produced. Rather than trusting a client-assembled resume (which
+# would defeat the confirm-time preview-hash check), the client sends the
+# untouched previewed resume plus a list of per-change decisions, and the server
+# replays those decisions here against the deterministic diff it recomputed.
+# ---------------------------------------------------------------------------
+
+#: Order-insensitive string lists — ``calculate_resume_diff`` compares these as
+#: sets, so reverting an "added" entry means dropping the value, not an index.
+_SET_LIKE_LIST_PATHS: dict[str, tuple[str, str]] = {
+    "additional.technicalSkills": ("additional", "technicalSkills"),
+    "additional.certificationsTraining": ("additional", "certificationsTraining"),
+    "additional.languages": ("additional", "languages"),
+    "additional.awards": ("additional", "awards"),
+}
+
+_ENTRY_LIST_KEYS = ("workExperience", "research", "education", "personalProjects")
+_ENTRY_PATH_RE = re.compile(rf"^({'|'.join(_ENTRY_LIST_KEYS)})\[(\d+)\]$")
+_ENTRY_DESCRIPTION_PATH_RE = re.compile(
+    rf"^({'|'.join(_ENTRY_LIST_KEYS)})\[(\d+)\]\.description$"
+)
+
+
+class ChangeAdjustmentError(ValueError):
+    """A change adjustment could not be matched to the recomputed diff."""
+
+
+def _adjustment_matches(change: ResumeFieldDiff, adjustment: Any) -> bool:
+    """Check the client is describing the same change the server recomputed."""
+    return (
+        adjustment.field_path == change.field_path
+        and adjustment.change_type == change.change_type
+        and adjustment.original_value == change.original_value
+        and adjustment.new_value == change.new_value
+    )
+
+
+def _replace_first(items: list[str], target: str, replacement: str) -> bool:
+    """Replace the first exact occurrence of ``target``. Returns True on hit."""
+    for idx, item in enumerate(items):
+        if item == target:
+            items[idx] = replacement
+            return True
+    return False
+
+
+def _remove_first(items: list[str], target: str) -> bool:
+    """Remove the first exact occurrence of ``target``. Returns True on hit."""
+    for idx, item in enumerate(items):
+        if item == target:
+            del items[idx]
+            return True
+    return False
+
+
+def _remove_first_casefold(items: list[str], target: str) -> bool:
+    """Remove the first case-insensitive match (set-like lists are indexed casefolded)."""
+    folded = target.casefold()
+    for idx, item in enumerate(items):
+        if isinstance(item, str) and item.casefold() == folded:
+            del items[idx]
+            return True
+    return False
+
+
+def _replace_first_casefold(items: list[str], target: str, replacement: str) -> bool:
+    """Replace the first case-insensitive match. Returns True on hit."""
+    folded = target.casefold()
+    for idx, item in enumerate(items):
+        if isinstance(item, str) and item.casefold() == folded:
+            items[idx] = replacement
+            return True
+    return False
+
+
+def _contains_casefold(items: list[str], target: str) -> bool:
+    folded = target.casefold()
+    return any(isinstance(item, str) and item.casefold() == folded for item in items)
+
+
+def _string_list_at(container: dict[str, Any], key: str) -> list[str] | None:
+    """Fetch a mutable string list from ``container``, creating it if absent."""
+    value = container.get(key)
+    if value is None:
+        value = []
+        container[key] = value
+    if not isinstance(value, list):
+        return None
+    return value
+
+
+def _set_nested_string(
+    resume: dict[str, Any], field_path: str, value: str
+) -> None:
+    """Assign a plain string field addressed by ``summary`` or ``X[i].description``."""
+    if field_path == "summary":
+        resume["summary"] = value
+        return
+    match = _ENTRY_DESCRIPTION_PATH_RE.match(field_path)
+    if not match:
+        raise ChangeAdjustmentError(f"Unsupported string field path: {field_path}")
+    key, raw_index = match.group(1), int(match.group(2))
+    entries = resume.get(key)
+    if not isinstance(entries, list) or raw_index >= len(entries):
+        raise ChangeAdjustmentError(f"Missing entry for path: {field_path}")
+    entry = entries[raw_index]
+    if not isinstance(entry, dict):
+        raise ChangeAdjustmentError(f"Entry is not an object: {field_path}")
+    entry["description"] = value
+
+
+def _original_bullet_index(
+    original: dict[str, Any], key: str, entry_index: int, value: str
+) -> int | None:
+    """Position of ``value`` in the original bullet list, for ordered re-insertion."""
+    entries = original.get(key)
+    if not isinstance(entries, list) or entry_index >= len(entries):
+        return None
+    bullets = _extract_description_list(entries[entry_index])
+    for idx, bullet in enumerate(bullets):
+        if bullet == value:
+            return idx
+    return None
+
+
+def _apply_set_like_adjustment(
+    resume: dict[str, Any],
+    change: ResumeFieldDiff,
+    accepted: bool,
+    edited_value: str | None,
+    parent_key: str,
+    list_key: str,
+) -> None:
+    parent = resume.get(parent_key)
+    if not isinstance(parent, dict):
+        parent = {}
+        resume[parent_key] = parent
+    items = _string_list_at(parent, list_key)
+    if items is None:
+        raise ChangeAdjustmentError(f"{parent_key}.{list_key} is not a list")
+
+    if change.change_type == "removed":
+        # Accepted: the value stays removed (already absent). Rejected: bring it
+        # back. Editing a removal is meaningless, so edited_value is ignored.
+        if not accepted and change.original_value:
+            if not _contains_casefold(items, change.original_value):
+                items.append(change.original_value)
+        return
+
+    target = change.new_value
+    if not target:
+        return
+    if not accepted:
+        if change.change_type == "modified" and change.original_value:
+            _replace_first_casefold(items, target, change.original_value)
+        else:
+            _remove_first_casefold(items, target)
+        return
+    if edited_value is not None and edited_value != target:
+        if edited_value:
+            _replace_first_casefold(items, target, edited_value)
+        else:
+            _remove_first_casefold(items, target)
+
+
+def _apply_bullet_adjustment(
+    resume: dict[str, Any],
+    original: dict[str, Any],
+    change: ResumeFieldDiff,
+    accepted: bool,
+    edited_value: str | None,
+    key: str,
+    entry_index: int,
+) -> None:
+    entries = resume.get(key)
+    if not isinstance(entries, list) or entry_index >= len(entries):
+        raise ChangeAdjustmentError(f"Missing entry for path: {change.field_path}")
+    entry = entries[entry_index]
+    if not isinstance(entry, dict):
+        raise ChangeAdjustmentError(f"Entry is not an object: {change.field_path}")
+    bullets = _string_list_at(entry, "description")
+    if bullets is None:
+        raise ChangeAdjustmentError(f"{change.field_path} is not a list")
+
+    if change.change_type == "removed":
+        if not accepted and change.original_value:
+            insert_at = _original_bullet_index(
+                original, key, entry_index, change.original_value
+            )
+            if insert_at is None or insert_at > len(bullets):
+                bullets.append(change.original_value)
+            else:
+                bullets.insert(insert_at, change.original_value)
+        return
+
+    target = change.new_value
+    if not target:
+        return
+    if not accepted:
+        if change.change_type == "modified" and change.original_value is not None:
+            _replace_first(bullets, target, change.original_value)
+        else:
+            _remove_first(bullets, target)
+        return
+    if edited_value is not None and edited_value != target:
+        if edited_value:
+            _replace_first(bullets, target, edited_value)
+        else:
+            _remove_first(bullets, target)
+
+
+def _revert_entry_change(
+    resume: dict[str, Any],
+    original: dict[str, Any],
+    change: ResumeFieldDiff,
+    key: str,
+    entry_index: int,
+    pending_deletions: dict[str, list[int]],
+) -> None:
+    """Undo a whole-entry add/remove/modify.
+
+    Entry-level diffs compare every field *except* ``description`` (bullets are
+    diffed separately), so reverting a modification restores the original
+    metadata while keeping whatever bullet decisions the user made.
+    """
+    improved_entries = resume.get(key)
+    original_entries = original.get(key)
+    if not isinstance(improved_entries, list):
+        raise ChangeAdjustmentError(f"{key} is not a list")
+    if not isinstance(original_entries, list):
+        original_entries = []
+
+    if change.change_type == "added":
+        # Added entries only ever appear at the tail; batch the deletions so
+        # earlier indices stay valid while the rest of the adjustments apply.
+        pending_deletions.setdefault(key, []).append(entry_index)
+        return
+
+    if change.change_type == "removed":
+        if entry_index < len(original_entries):
+            restored = copy.deepcopy(original_entries[entry_index])
+            if entry_index <= len(improved_entries):
+                improved_entries.insert(entry_index, restored)
+            else:
+                improved_entries.append(restored)
+        return
+
+    # modified
+    if entry_index >= len(original_entries) or entry_index >= len(improved_entries):
+        raise ChangeAdjustmentError(f"Missing entry for path: {change.field_path}")
+    restored = copy.deepcopy(original_entries[entry_index])
+    current = improved_entries[entry_index]
+    if isinstance(current, dict) and "description" in current:
+        restored["description"] = current["description"]
+    improved_entries[entry_index] = restored
+
+
+def apply_change_adjustments(
+    original: dict[str, Any],
+    improved: dict[str, Any],
+    changes: list[ResumeFieldDiff],
+    adjustments: list[Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Replay the user's per-change decisions on top of a previewed resume.
+
+    Args:
+        original: The master resume's structured data (source of truth for reverts).
+        improved: The previewed, LLM-tailored resume data.
+        changes: ``calculate_resume_diff(original, improved)``'s change list.
+        adjustments: ``ChangeAdjustment`` records; each ``index`` addresses
+            ``changes``. Omitted changes are accepted verbatim.
+
+    Returns:
+        (adjusted resume data, warnings) — never mutates ``improved``.
+
+    Raises:
+        ChangeAdjustmentError: An adjustment points at a missing index, does not
+            match the recomputed change, or targets an unsupported field path.
+    """
+    result = copy.deepcopy(improved)
+    warnings: list[str] = []
+    if not adjustments:
+        return result, warnings
+
+    pending_deletions: dict[str, list[int]] = {}
+    entry_reverts: list[tuple[ResumeFieldDiff, str, int]] = []
+
+    seen_indices: set[int] = set()
+    for adjustment in adjustments:
+        index = adjustment.index
+        if index >= len(changes):
+            raise ChangeAdjustmentError(
+                f"Change {index} is outside the previewed change list"
+            )
+        if index in seen_indices:
+            raise ChangeAdjustmentError(f"Duplicate adjustment for change {index}")
+        seen_indices.add(index)
+
+        change = changes[index]
+        if not _adjustment_matches(change, adjustment):
+            raise ChangeAdjustmentError(
+                f"Change {index} no longer matches the previewed change"
+            )
+
+        accepted = adjustment.accepted
+        edited_value = adjustment.edited_value
+        if accepted and edited_value is None:
+            continue  # Accepted as previewed — nothing to replay.
+
+        field_path = change.field_path
+
+        if field_path == "summary":
+            if not accepted:
+                _set_nested_string(result, field_path, change.original_value or "")
+            elif edited_value is not None:
+                _set_nested_string(result, field_path, edited_value)
+            continue
+
+        set_like = _SET_LIKE_LIST_PATHS.get(field_path)
+        if set_like is not None:
+            _apply_set_like_adjustment(
+                result, change, accepted, edited_value, set_like[0], set_like[1]
+            )
+            continue
+
+        description_match = _ENTRY_DESCRIPTION_PATH_RE.match(field_path)
+        if description_match is not None:
+            key = description_match.group(1)
+            entry_index = int(description_match.group(2))
+            if change.field_type == "description":
+                _apply_bullet_adjustment(
+                    result, original, change, accepted, edited_value, key, entry_index
+                )
+            else:
+                # A single-string description (education entries).
+                if not accepted:
+                    _set_nested_string(result, field_path, change.original_value or "")
+                elif edited_value is not None:
+                    _set_nested_string(result, field_path, edited_value)
+            continue
+
+        entry_match = _ENTRY_PATH_RE.match(field_path)
+        if entry_match is not None:
+            if accepted:
+                # Entry-level diffs render as a formatted multi-field label, so
+                # there is nothing coherent to write an edited string back into.
+                warnings.append(
+                    f"Edits to whole entries are not supported ({field_path}); "
+                    "the previewed entry was kept."
+                )
+                continue
+            entry_reverts.append(
+                (change, entry_match.group(1), int(entry_match.group(2)))
+            )
+            continue
+
+        raise ChangeAdjustmentError(f"Unsupported change path: {field_path}")
+
+    # Structural entry reverts run last so the index-addressed work above sees
+    # the previewed list shape. Re-insertions ascend; deletions descend.
+    for change, key, entry_index in sorted(entry_reverts, key=lambda item: item[2]):
+        _revert_entry_change(
+            result, original, change, key, entry_index, pending_deletions
+        )
+
+    for key, indices in pending_deletions.items():
+        entries = result.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry_index in sorted(indices, reverse=True):
+            if entry_index < len(entries):
+                del entries[entry_index]
+
+    return result, warnings
+
+
 def generate_improvements(job_keywords: dict[str, Any]) -> list[dict[str, Any]]:
     """Generate improvement suggestions based on job keywords.
 

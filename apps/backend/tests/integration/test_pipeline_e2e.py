@@ -21,6 +21,7 @@ auxiliary cover-letter/outreach/title generators are all replaced with
 Mock/AsyncMock returning canned data.
 """
 
+import contextlib
 import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -518,3 +519,265 @@ class TestConfigurableImproveTimeout:
 
         assert resp.status_code == 504, resp.text
         assert "timed out" in resp.json()["detail"].lower()
+
+
+class TestSelectiveChangeConfirm:
+    """Confirm with per-change accept/reject/edit decisions + tailor history.
+
+    Drives the same real preview -> confirm handshake as ``TestTailoringPipeline``
+    but sends ``change_adjustments``. The point is that the *server* replays the
+    user's decisions: the preview hash still guards the LLM output, and what
+    lands in the database reflects the boxes the user unticked and the text they
+    rewrote — not whatever body a client felt like posting.
+    """
+
+    @staticmethod
+    def _tailored(sample_resume):
+        """A canned tailored resume with one summary + one skill change."""
+        improved = ResumeData.model_validate(copy.deepcopy(sample_resume)).model_dump()
+        improved["summary"] = "Rewritten by the model for a Kubernetes platform role."
+        improved["additional"]["technicalSkills"] = [
+            *sample_resume["additional"]["technicalSkills"],
+            "Kubernetes",
+        ]
+        return improved
+
+    @staticmethod
+    def _mocks(improved):
+        return (
+            patch(
+                "app.routers.resumes.extract_job_keywords",
+                new_callable=AsyncMock,
+                return_value={"keywords": ["Python", "Kubernetes"], "required_skills": []},
+            ),
+            patch(
+                "app.routers.resumes.generate_skill_target_plan",
+                new_callable=AsyncMock,
+                return_value={"accepted": [], "rejected": []},
+            ),
+            patch(
+                "app.routers.resumes.verify_skill_target_plan",
+                return_value={"accepted": [], "rejected": []},
+            ),
+            patch(
+                "app.routers.resumes.generate_resume_diffs",
+                new_callable=AsyncMock,
+                return_value=SimpleNamespace(changes=[]),
+            ),
+            patch(
+                "app.routers.resumes.apply_diffs",
+                return_value=(copy.deepcopy(improved), [], []),
+            ),
+            patch("app.routers.resumes.verify_diff_result", return_value=[]),
+            patch(
+                "app.routers.resumes.refine_resume",
+                new_callable=AsyncMock,
+                side_effect=RuntimeError("refinement disabled for test"),
+            ),
+            patch(
+                "app.routers.resumes.generate_resume_title",
+                new_callable=AsyncMock,
+                return_value="Platform Engineer - TechCorp",
+            ),
+        )
+
+    async def _preview(self, isolated_db, sample_resume, improved):
+        """Seed resume + job, run a real preview, return (ids, preview payload)."""
+        resume_id = (await _upload_resume(isolated_db, sample_resume)).json()["resume_id"]
+        async with _new_client() as client:
+            jobs_resp = await client.post(
+                "/api/v1/jobs/upload",
+                json={"job_descriptions": ["Platform Engineer: Python, Kubernetes."]},
+            )
+        job_id = jobs_resp.json()["job_id"][0]
+
+        with contextlib.ExitStack() as stack:
+            for mock in self._mocks(improved):
+                stack.enter_context(mock)
+            async with _new_client() as client:
+                preview_resp = await client.post(
+                    "/api/v1/resumes/improve/preview",
+                    json={"resume_id": resume_id, "job_id": job_id},
+                )
+        assert preview_resp.status_code == 200, preview_resp.text
+        return resume_id, job_id, preview_resp.json()["data"]
+
+    async def _confirm(self, improved, resume_id, job_id, preview, adjustments):
+        with contextlib.ExitStack() as stack:
+            for mock in self._mocks(improved):
+                stack.enter_context(mock)
+            async with _new_client() as client:
+                return await client.post(
+                    "/api/v1/resumes/improve/confirm",
+                    json={
+                        "resume_id": resume_id,
+                        "job_id": job_id,
+                        "improved_data": preview["resume_preview"],
+                        "improvements": preview["improvements"],
+                        "change_adjustments": adjustments,
+                    },
+                )
+
+    async def test_rejected_change_is_not_persisted(self, isolated_db, sample_resume):
+        improved = self._tailored(sample_resume)
+        resume_id, job_id, preview = await self._preview(
+            isolated_db, sample_resume, improved
+        )
+
+        changes = preview["detailed_changes"]
+        summary_idx = next(
+            i for i, c in enumerate(changes) if c["field_path"] == "summary"
+        )
+        skill_idx = next(
+            i
+            for i, c in enumerate(changes)
+            if c["field_path"] == "additional.technicalSkills"
+        )
+
+        confirm_resp = await self._confirm(
+            improved,
+            resume_id,
+            job_id,
+            preview,
+            [{**changes[summary_idx], "index": summary_idx, "accepted": False}],
+        )
+        assert confirm_resp.status_code == 200, confirm_resp.text
+        tailored_id = confirm_resp.json()["data"]["resume_id"]
+
+        stored = (await isolated_db.get_resume(tailored_id))["processed_data"]
+        # The deselected summary change was dropped...
+        assert stored["summary"] == sample_resume["summary"]
+        # ...while the change the user left ticked survived.
+        assert "Kubernetes" in stored["additional"]["technicalSkills"]
+        assert changes[skill_idx]["change_type"] == "added"
+
+    async def test_edited_change_persists_the_users_text(
+        self, isolated_db, sample_resume
+    ):
+        improved = self._tailored(sample_resume)
+        resume_id, job_id, preview = await self._preview(
+            isolated_db, sample_resume, improved
+        )
+        changes = preview["detailed_changes"]
+        summary_idx = next(
+            i for i, c in enumerate(changes) if c["field_path"] == "summary"
+        )
+
+        confirm_resp = await self._confirm(
+            improved,
+            resume_id,
+            job_id,
+            preview,
+            [
+                {
+                    **changes[summary_idx],
+                    "index": summary_idx,
+                    "accepted": True,
+                    "edited_value": "Words I actually wrote myself.",
+                }
+            ],
+        )
+        assert confirm_resp.status_code == 200, confirm_resp.text
+        data = confirm_resp.json()["data"]
+
+        stored = (await isolated_db.get_resume(data["resume_id"]))["processed_data"]
+        assert stored["summary"] == "Words I actually wrote myself."
+        # The response mirrors what was stored, not the raw preview.
+        assert data["resume_preview"]["summary"] == "Words I actually wrote myself."
+
+    async def test_adjustment_that_does_not_match_the_preview_is_rejected(
+        self, isolated_db, sample_resume
+    ):
+        """A stale/tampered modal cannot redirect a decision onto another field."""
+        improved = self._tailored(sample_resume)
+        resume_id, job_id, preview = await self._preview(
+            isolated_db, sample_resume, improved
+        )
+        changes = preview["detailed_changes"]
+        summary_idx = next(
+            i for i, c in enumerate(changes) if c["field_path"] == "summary"
+        )
+
+        confirm_resp = await self._confirm(
+            improved,
+            resume_id,
+            job_id,
+            preview,
+            [
+                {
+                    **changes[summary_idx],
+                    "index": summary_idx,
+                    "new_value": "something the preview never produced",
+                    "accepted": False,
+                }
+            ],
+        )
+        assert confirm_resp.status_code == 400, confirm_resp.text
+        assert "retry preview" in confirm_resp.json()["detail"].lower()
+        # Nothing was persisted.
+        assert (await isolated_db.get_stats())["total_resumes"] == 1
+
+    async def test_confirm_persists_tailor_history_for_the_builder_tab(
+        self, isolated_db, sample_resume
+    ):
+        """The Tailor tab's data lives in the database, like every other tab."""
+        improved = self._tailored(sample_resume)
+        resume_id, job_id, preview = await self._preview(
+            isolated_db, sample_resume, improved
+        )
+        confirm_resp = await self._confirm(improved, resume_id, job_id, preview, [])
+        assert confirm_resp.status_code == 200, confirm_resp.text
+        tailored_id = confirm_resp.json()["data"]["resume_id"]
+
+        stored = await isolated_db.get_resume(tailored_id)
+        assert len(stored["tailor_history"]) == 1
+
+        # And it comes back out of the fetch endpoint the builder actually calls.
+        async with _new_client() as client:
+            fetch_resp = await client.get(
+                "/api/v1/resumes", params={"resume_id": tailored_id}
+            )
+        assert fetch_resp.status_code == 200, fetch_resp.text
+        history = fetch_resp.json()["data"]["tailor_history"]
+        assert len(history) == 1
+        entry = history[0]
+        assert entry["tailored_at"]
+        assert entry["diff_summary"]["total_changes"] == len(preview["detailed_changes"])
+        assert any(c["field_path"] == "summary" for c in entry["detailed_changes"])
+
+    async def test_tailor_history_reflects_the_applied_selection(
+        self, isolated_db, sample_resume
+    ):
+        """History records what was applied, not what the model proposed."""
+        improved = self._tailored(sample_resume)
+        resume_id, job_id, preview = await self._preview(
+            isolated_db, sample_resume, improved
+        )
+        changes = preview["detailed_changes"]
+        summary_idx = next(
+            i for i, c in enumerate(changes) if c["field_path"] == "summary"
+        )
+        confirm_resp = await self._confirm(
+            improved,
+            resume_id,
+            job_id,
+            preview,
+            [{**changes[summary_idx], "index": summary_idx, "accepted": False}],
+        )
+        assert confirm_resp.status_code == 200, confirm_resp.text
+        tailored_id = confirm_resp.json()["data"]["resume_id"]
+
+        history = (await isolated_db.get_resume(tailored_id))["tailor_history"]
+        recorded = history[0]["detailed_changes"]
+        assert not any(c["field_path"] == "summary" for c in recorded)
+        assert len(recorded) == len(changes) - 1
+
+    async def test_master_resume_has_no_tailor_history(
+        self, isolated_db, sample_resume
+    ):
+        """Sanity guard: an untailored resume reports an empty history."""
+        resume_id = (await _upload_resume(isolated_db, sample_resume)).json()["resume_id"]
+        async with _new_client() as client:
+            resp = await client.get("/api/v1/resumes", params={"resume_id": resume_id})
+        assert resp.status_code == 200
+        assert resp.json()["data"]["tailor_history"] == []

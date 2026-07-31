@@ -614,6 +614,14 @@
     "diffModal": {
       "title": "Review AI Tailoring Results",
       "subtitle": "Please carefully review the changes to ensure no false information has been added",
+      "selectionHint": "Untick any change you don't want, or edit the wording directly before saving.",
+      "selectedCount": "{selected} of {total} changes selected",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "acceptChange": "Apply this change",
+      "editChange": "Edit this change",
+      "resetEdit": "Reset to AI version",
+      "excluded": "Not applied",
       "summary": "Change Summary",
       "skillsAdded": "Skills Added",
       "skillsRemoved": "Skills Removed",
@@ -633,7 +641,8 @@
       "languageChanges": "Language Changes",
       "awardChanges": "Award Changes",
       "rejectButton": "Reject & Regenerate",
-      "confirmButton": "Confirm & Save"
+      "confirmButton": "Confirm & Save",
+      "confirmSelectedButton": "Confirm {count} Change(s)"
     },
     "regenerateDialog": {
       "title": "Regenerate tailored resume?",
