@@ -169,7 +169,7 @@ SAMPLE_TEMPLATE_SETTINGS = {
 class TestUpdateTemplateSettings:
     """PATCH /api/v1/resumes/{resume_id}/template-settings"""
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_template_settings(self, mock_db, client, mock_resume_record):
         mock_db.get_resume.return_value = mock_resume_record
         mock_db.update_resume.return_value = {
@@ -186,7 +186,7 @@ class TestUpdateTemplateSettings:
             "res-123", {"template_settings": SAMPLE_TEMPLATE_SETTINGS}
         )
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_template_settings_nonexistent_returns_404(self, mock_db, client):
         mock_db.get_resume.return_value = None
         async with client:
@@ -196,7 +196,7 @@ class TestUpdateTemplateSettings:
             )
         assert resp.status_code == 404
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_update_template_settings_rejects_invalid_template(
         self, mock_db, client, mock_resume_record
     ):
@@ -209,7 +209,7 @@ class TestUpdateTemplateSettings:
             )
         assert resp.status_code == 422
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_get_resume_returns_stored_template_settings(
         self, mock_db, client, mock_resume_record
     ):
@@ -223,7 +223,7 @@ class TestUpdateTemplateSettings:
         data = resp.json()["data"]
         assert data["template_settings"]["template"] == "modern-sidebar"
 
-    @patch("app.routers.resumes.db")
+    @patch("app.routers.resumes.db", new_callable=AsyncMock)
     async def test_get_resume_discards_corrupt_template_settings(
         self, mock_db, client, mock_resume_record
     ):

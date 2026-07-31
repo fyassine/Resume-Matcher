@@ -185,6 +185,187 @@ class TestApplyDiffsAddSkill:
         assert "Kubernetes" not in result["additional"]["technicalSkills"]
 
 
+@pytest.fixture
+def categorized_resume(sample_resume) -> dict:
+    """A resume whose skills live in categories, mirrored into the flat list.
+
+    Mirrors what the builder writes (`additional-form.tsx`): skillCategories is
+    the source of truth, technicalSkills is a flattened mirror, and a single
+    entry may hold several comma-separated skills typed on one line.
+    """
+    resume = copy.deepcopy(sample_resume)
+    resume["additional"]["skillCategories"] = [
+        {"name": "Languages", "skills": ["Python, C++"]},
+        {"name": "Machine Learning & AI", "skills": ["PyTorch, LangChain"]},
+    ]
+    resume["additional"]["technicalSkills"] = ["Python, C++", "PyTorch, LangChain"]
+    return resume
+
+
+class TestApplyDiffsCategorizedSkills:
+    """add_skill must reach skillCategories, which sidebar templates render.
+
+    The sidebar templates render skillCategories in preference to the flat
+    list, so a skill that only ever lands in technicalSkills is invisible on
+    the rendered resume.
+    """
+
+    def test_add_skill_to_category(self, categorized_resume):
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[1].skills",
+                action="add_skill",
+                original=None,
+                value="RAG",
+                reason="JD-required skill approved by verifier",
+            )
+        ]
+        result, applied, rejected = apply_diffs(
+            categorized_resume,
+            changes,
+            allowed_skill_targets=[{"skill": "RAG"}],
+        )
+        assert len(applied) == 1
+        assert len(rejected) == 0
+        assert "RAG" in result["additional"]["skillCategories"][1]["skills"]
+
+    def test_add_skill_to_category_mirrors_into_flat_list(self, categorized_resume):
+        """The flat list is a mirror; it must not go stale when a skill is added."""
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[0].skills",
+                action="add_skill",
+                original=None,
+                value="Rust",
+                reason="verified",
+            )
+        ]
+        result, applied, _ = apply_diffs(
+            categorized_resume,
+            changes,
+            allowed_skill_targets=[{"skill": "Rust"}],
+        )
+        assert len(applied) == 1
+        assert "Rust" in result["additional"]["technicalSkills"]
+
+    def test_add_skill_rejects_unverified_skill_in_category(self, categorized_resume):
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[0].skills",
+                action="add_skill",
+                original=None,
+                value="BananaDB",
+                reason="unsupported",
+            )
+        ]
+        result, applied, rejected = apply_diffs(
+            categorized_resume,
+            changes,
+            allowed_skill_targets=[{"skill": "RAG"}],
+        )
+        assert len(applied) == 0
+        assert len(rejected) == 1
+        assert "BananaDB" not in result["additional"]["skillCategories"][0]["skills"]
+
+    def test_add_skill_rejects_out_of_range_category(self, categorized_resume):
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[9].skills",
+                action="add_skill",
+                original=None,
+                value="RAG",
+                reason="category does not exist",
+            )
+        ]
+        _, applied, rejected = apply_diffs(
+            categorized_resume,
+            changes,
+            allowed_skill_targets=[{"skill": "RAG"}],
+        )
+        assert len(applied) == 0
+        assert len(rejected) == 1
+
+    def test_add_skill_rejects_skill_already_in_comma_joined_entry(
+        self, categorized_resume
+    ):
+        """"Python" is already present inside the "Python, C++" entry."""
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[1].skills",
+                action="add_skill",
+                original=None,
+                value="Python",
+                reason="duplicate hidden inside a comma-joined entry",
+            )
+        ]
+        result, applied, rejected = apply_diffs(
+            categorized_resume,
+            changes,
+            allowed_skill_targets=[{"skill": "Python"}],
+        )
+        assert len(applied) == 0
+        assert len(rejected) == 1
+        assert "Python" not in result["additional"]["skillCategories"][1]["skills"]
+
+    def test_add_skill_rejects_duplicate_across_categories(self, categorized_resume):
+        """A skill added to one category must not be re-added to another."""
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[0].skills",
+                action="add_skill",
+                original=None,
+                value="RAG",
+                reason="verified",
+            ),
+            ResumeChange(
+                path="additional.skillCategories[1].skills",
+                action="add_skill",
+                original=None,
+                value="RAG",
+                reason="same skill, second category",
+            ),
+        ]
+        result, applied, rejected = apply_diffs(
+            categorized_resume,
+            changes,
+            allowed_skill_targets=[{"skill": "RAG"}],
+        )
+        assert len(applied) == 1
+        assert len(rejected) == 1
+        categories = result["additional"]["skillCategories"]
+        assert sum(cat["skills"].count("RAG") for cat in categories) == 1
+
+    def test_reorder_category_skills(self, categorized_resume):
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[1].skills",
+                action="reorder",
+                original=None,
+                value=["PyTorch, LangChain"],
+                reason="prioritize JD-relevant skills",
+            )
+        ]
+        _, applied, rejected = apply_diffs(categorized_resume, changes)
+        assert len(applied) == 1
+        assert len(rejected) == 0
+
+    def test_category_name_is_not_editable(self, categorized_resume):
+        """Only the skills list is in the allow-list; the category name is not."""
+        changes = [
+            ResumeChange(
+                path="additional.skillCategories[0].name",
+                action="replace",
+                original="Languages",
+                value="Programming Languages",
+                reason="not an allowed path",
+            )
+        ]
+        result, applied, rejected = apply_diffs(categorized_resume, changes)
+        assert len(applied) == 0
+        assert len(rejected) == 1
+        assert result["additional"]["skillCategories"][0]["name"] == "Languages"
+
+
 class TestApplyDiffsReorder:
     """Tests for the 'reorder' action."""
 

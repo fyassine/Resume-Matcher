@@ -405,6 +405,32 @@ class ResumeData(BaseModel):
         return _coerce_text(value)
 
 
+def assign_unique_entry_ids(data: ResumeData) -> None:
+    """Give every list entry a unique 1-based id (in place), per list.
+
+    LLM-produced JSON frequently repeats the schema example's id (e.g. every
+    entry comes back as id=1) since the parse/improve prompts only show one
+    example item per array. Duplicate ids collide as React keys on the
+    frontend, which causes rich-text editor state to bleed between list
+    items (e.g. two education entries swapping/mixing description text).
+    Call this after validating any freshly LLM-generated ResumeData.
+    """
+    for items in (
+        data.workExperience,
+        data.research,
+        data.education,
+        data.personalProjects,
+        data.hobbies,
+    ):
+        for index, item in enumerate(items, start=1):
+            item.id = index
+
+    for section in data.customSections.values():
+        if section.items:
+            for index, item in enumerate(section.items, start=1):
+                item.id = index
+
+
 # API Response Models
 class ResumeUploadResponse(BaseModel):
     """Response for resume upload."""
