@@ -9,7 +9,12 @@ Two invariants this locks:
    ONLY guard. If a future edit drops them, this test fails loudly.
 """
 
-from app.prompts.templates import COVER_LETTER_PROMPT, DIFF_IMPROVE_PROMPT
+from app.prompts.templates import (
+    COVER_LETTER_PROMPT,
+    DIFF_IMPROVE_PROMPT,
+    DIFF_STRATEGY_INSTRUCTIONS,
+    EXTRACT_KEYWORDS_PROMPT,
+)
 from app.prompts.refinement import KEYWORD_INJECTION_PROMPT
 
 
@@ -40,3 +45,51 @@ class TestAntiFabricationClausesPresent:
     def test_cover_letter_keeps_no_invent_clauses(self):
         assert "Do NOT invent information not in the resume" in COVER_LETTER_PROMPT
         assert "proven experience supports it" in COVER_LETTER_PROMPT
+
+    def test_full_strategy_keeps_its_anti_fabrication_clause(self):
+        # "full" is the permissive strategy; its licence to add bullets and
+        # skills must ship WITH the clause that bounds it.
+        assert (
+            "Never invent new responsibilities, employers, or metrics."
+            in DIFF_STRATEGY_INSTRUCTIONS["full"]
+        )
+
+
+class TestCategorizedSkillsAreReachable:
+    """Sidebar templates render skillCategories, not the flat list.
+
+    If the diff prompt stops advertising the categorized path, skill tailoring
+    silently becomes invisible on those templates.
+    """
+
+    def test_diff_prompt_advertises_skill_category_path(self):
+        assert "additional.skillCategories[i].skills" in DIFF_IMPROVE_PROMPT
+
+    def test_diff_prompt_asks_for_one_change_per_skill(self):
+        assert "Emit one add_skill change per skill" in DIFF_IMPROVE_PROMPT
+
+
+class TestLogisticsTermsAreNotSkills:
+    """"remote"/"w/m/d" are working arrangements, not technical focus areas."""
+
+    def test_diff_prompt_excludes_logistics_terms(self):
+        assert "working arrangement, not the work" in DIFF_IMPROVE_PROMPT
+
+    def test_keyword_extraction_excludes_logistics_terms(self):
+        assert "Do NOT extract employment or location terms" in EXTRACT_KEYWORDS_PROMPT
+
+
+class TestFullStrategyIsNotCapped:
+    """"full" must not inherit the conservative change-count cap."""
+
+    def test_conservative_strategies_cap_change_count(self):
+        for prompt_id in ("nudge", "keywords"):
+            assert (
+                "Keep the total number of changes small"
+                in DIFF_STRATEGY_INSTRUCTIONS[prompt_id]
+            )
+
+    def test_full_strategy_is_uncapped_and_sweeps_every_entry(self):
+        full = DIFF_STRATEGY_INSTRUCTIONS["full"]
+        assert "Keep the total number of changes small" not in full
+        assert "EVERY work, research, project, and education entry" in full

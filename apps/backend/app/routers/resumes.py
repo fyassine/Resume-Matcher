@@ -938,7 +938,7 @@ async def _improve_preview_flow(
     job_keywords_hash = job.get("job_keywords_hash")
     content_hash = _hash_job_content(job["content"])
     if not job_keywords or job_keywords_hash != content_hash:
-        job_keywords = await extract_job_keywords(job["content"])
+        job_keywords = await extract_job_keywords(job["content"], language=language)
         # Cache extracted keywords with a content hash for basic invalidation.
         # Also surface company/role to the job's top level so the tracker's
         # auto-create-on-confirm path can read them without an extra LLM call.
@@ -1503,7 +1503,7 @@ async def improve_resume_endpoint(
 
     try:
         # Extract keywords from job description
-        job_keywords = await extract_job_keywords(job["content"])
+        job_keywords = await extract_job_keywords(job["content"], language=language)
 
         # Generate improved resume in the configured language
         prompt_id = request.prompt_id or _get_default_prompt_id()
@@ -1894,7 +1894,7 @@ async def download_resume_pdf_post(
     falls back to the saved DB copy.
     """
     if body.resume_data is None:
-        resume = db.get_resume(resume_id)
+        resume = await db.get_resume(resume_id)
         if not resume:
             raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -2068,14 +2068,14 @@ async def clone_resume(resume_id: str) -> dict:
     as a regular (non-master) resume and preserves the original's parent_id so
     tailored resumes remain linked to the correct master.
     """
-    source = db.get_resume(resume_id)
+    source = await db.get_resume(resume_id)
     if not source:
         raise HTTPException(status_code=404, detail="Resume not found")
 
     original_title = source.get("title") or ""
     copy_title = f"{original_title} (copy)".strip() if original_title else "(copy)"
 
-    new_resume = db.create_resume(
+    new_resume = await db.create_resume(
         content=source.get("content", ""),
         content_type=source.get("content_type", "md"),
         filename=source.get("filename"),
@@ -2351,11 +2351,11 @@ async def update_template_settings(
     also caches it in localStorage for instant reads, but that cache is only
     ever a fallback for this record.
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    db.update_resume(resume_id, {"template_settings": request.settings.model_dump()})
+    await db.update_resume(resume_id, {"template_settings": request.settings.model_dump()})
     return {"message": "Template settings updated successfully"}
 
 
@@ -2368,7 +2368,7 @@ async def update_application_status(
     When transitioning to 'applied', stamps applied_at with the current UTC time.
     When transitioning away from 'applied', clears applied_at.
     """
-    resume = db.get_resume(resume_id)
+    resume = await db.get_resume(resume_id)
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -2381,9 +2381,9 @@ async def update_application_status(
     elif new_status != "applied":
         updates["applied_at"] = None
 
-    db.update_resume(resume_id, updates)
+    await db.update_resume(resume_id, updates)
 
-    updated = db.get_resume(resume_id) or resume
+    updated = await db.get_resume(resume_id) or resume
     personal_info = (updated.get("processed_data") or {}).get("personalInfo") or {}
     return ResumeSummary(
         resume_id=updated["resume_id"],

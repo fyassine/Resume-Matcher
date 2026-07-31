@@ -21,7 +21,7 @@ from app.prompts import (
 )
 from app.prompts.templates import IMPROVE_SCHEMA_EXAMPLE
 from app.schemas import ResumeData, ResumeFieldDiff, ResumeDiffSummary
-from app.schemas.models import ImproveDiffResult, ResumeChange
+from app.schemas.models import ImproveDiffResult, ResumeChange, assign_unique_entry_ids
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,11 @@ _ALLOWED_PATH_PATTERNS = [
     # so only the scalar path is allowed — not a [j]-indexed bullet form.
     re.compile(r"^education\[\d+\]\.description$"),
     re.compile(r"^additional\.technicalSkills$"),
+    # Categorized skills. The builder treats skillCategories as the source of
+    # truth and technicalSkills as a flattened mirror (additional-form.tsx), and
+    # the sidebar templates render the categories in preference to the flat
+    # list — so tailoring must be able to reach them or added skills are invisible.
+    re.compile(r"^additional\.skillCategories\[\d+\]\.skills$"),
     re.compile(r"^additional\.languages$"),
     re.compile(r"^additional\.certificationsTraining$"),
     re.compile(r"^additional\.awards$"),
@@ -114,6 +119,75 @@ _BLOCKED_FIELD_NAMES = frozenset({
 })
 
 _METRIC_RE = re.compile(r"\d+%|\d+x|\$\d+")
+
+_SKILL_CATEGORY_PATH_RE = re.compile(r"^additional\.skillCategories\[\d+\]\.skills$")
+
+
+def _is_skill_list_path(path: str) -> bool:
+    """Return True for a path holding an editable list of skills."""
+    return path == "additional.technicalSkills" or bool(
+        _SKILL_CATEGORY_PATH_RE.match(path)
+    )
+
+
+def _split_skill_items(items: Any) -> list[str]:
+    """Expand comma-joined skill entries into individual skills.
+
+    The builder stores one string per line, and users routinely type several
+    comma-separated skills on one line ("Python, C++"), so a raw list item is
+    not necessarily a single skill. Splitting is used for *recognition* only
+    (is this skill already present?) — stored values are never rewritten.
+    """
+    skills: list[str] = []
+    for item in items or []:
+        if not isinstance(item, str):
+            continue
+        for part in item.split(","):
+            skill = part.strip()
+            if skill:
+                skills.append(skill)
+    return skills
+
+
+def _collect_resume_skills(resume_data: dict[str, Any]) -> list[str]:
+    """Every individual skill in the resume, from the flat list and categories."""
+    additional = resume_data.get("additional", {})
+    if not isinstance(additional, dict):
+        return []
+    skills = _split_skill_items(additional.get("technicalSkills"))
+    categories = additional.get("skillCategories", [])
+    if isinstance(categories, list):
+        for category in categories:
+            if isinstance(category, dict):
+                skills.extend(_split_skill_items(category.get("skills")))
+    return skills
+
+
+def _extract_resume_skill_index(resume_data: dict[str, Any]) -> dict[str, str]:
+    """Normalized index of every skill present in either skill structure."""
+    index: dict[str, str] = {}
+    for skill in _collect_resume_skills(resume_data):
+        index.setdefault(_normalize_skill_key(skill), skill)
+    return index
+
+
+def _mirror_skill_to_flat_list(data: dict[str, Any], skill: str) -> None:
+    """Mirror a newly categorized skill into the flat technicalSkills list.
+
+    The builder keeps ``technicalSkills`` as a flattened mirror of
+    ``skillCategories``. Flat-rendering templates and the refiner's alignment
+    check both read the flat list, so keeping it in sync makes an added skill
+    visible everywhere instead of only in the categorized templates.
+    """
+    additional = data.get("additional")
+    if not isinstance(additional, dict):
+        return
+    flat = additional.get("technicalSkills")
+    if not isinstance(flat, list):
+        return
+    existing = {s.casefold() for s in _split_skill_items(flat)}
+    if skill.casefold() not in existing:
+        flat.append(skill)
 
 
 def _is_path_allowed(path: str) -> bool:
@@ -344,7 +418,7 @@ def apply_diffs(
                     if isinstance(item, str):
                         casefold_to_originals.setdefault(item.casefold(), []).append(item)
                 original_cfs = set(casefold_to_originals)
-                is_skills = path == "additional.technicalSkills"
+                is_skills = _is_skill_list_path(path)
                 added_new: set[str] = set()
                 for item in change.value:
                     if not isinstance(item, str):
@@ -375,7 +449,7 @@ def apply_diffs(
             applied.append(change)
 
         elif action == "add_skill":
-            if path != "additional.technicalSkills":
+            if not _is_skill_list_path(path):
                 logger.info("Diff rejected (add_skill outside skills): %s", path)
                 rejected.append(change)
                 continue
@@ -388,10 +462,12 @@ def apply_diffs(
                 rejected.append(change)
                 continue
             new_skill = change.value.strip()
+            # Dedupe against every skill already in the resume — the flat list
+            # and all categories — so the same skill can't be added twice under
+            # two different paths, and comma-joined entries ("Python, C++")
+            # still count as containing their individual skills.
             existing = {
-                item.casefold()
-                for item in actual_value
-                if isinstance(item, str)
+                skill.casefold() for skill in _collect_resume_skills(result)
             }
             if new_skill.casefold() in existing:
                 logger.info("Diff rejected (duplicate skill): %s", new_skill)
@@ -402,6 +478,8 @@ def apply_diffs(
                 rejected.append(change)
                 continue
             actual_value.append(new_skill)
+            if path != "additional.technicalSkills":
+                _mirror_skill_to_flat_list(result, new_skill)
             applied.append(change)
 
         else:
@@ -506,6 +584,18 @@ def verify_diff_result(
     return warnings
 
 
+# Each change carries its full original text, new value, and reason, so a
+# comprehensive sweep is far more output than a conservative one. "full" visits
+# every entry and emits one change per skill, so it needs headroom the minimal
+# strategies don't — too low a ceiling truncates the changes array.
+_DEFAULT_DIFF_MAX_TOKENS = 4096
+_DIFF_MAX_TOKENS: dict[str, int] = {
+    "nudge": 4096,
+    "keywords": 4096,
+    "full": 8192,
+}
+
+
 async def generate_resume_diffs(
     original_resume: str,
     job_description: str,
@@ -569,7 +659,7 @@ async def generate_resume_diffs(
     result = await complete_json(
         prompt=prompt,
         system_prompt="You are an expert resume editor. Output only valid JSON with targeted changes.",
-        max_tokens=4096,
+        max_tokens=_DIFF_MAX_TOKENS.get(selected_id, _DEFAULT_DIFF_MAX_TOKENS),
         schema_type="diff",
     )
 
@@ -604,18 +694,27 @@ async def generate_resume_diffs(
     return ImproveDiffResult(changes=changes, strategy_notes=strategy_notes)
 
 
-async def extract_job_keywords(job_description: str) -> dict[str, Any]:
+async def extract_job_keywords(
+    job_description: str,
+    language: str = "en",
+) -> dict[str, Any]:
     """Extract keywords and requirements from job description.
 
     Args:
         job_description: Raw job description text
+        language: Content language of the resume. Extracted skills are
+            normalized into this language so that keyword matching against the
+            resume works when the posting is written in another language.
 
     Returns:
         Structured keywords and requirements
     """
     # LLM-011: Sanitize job description before using in prompt
     sanitized_jd = _sanitize_user_input(job_description)
-    prompt = EXTRACT_KEYWORDS_PROMPT.format(job_description=sanitized_jd)
+    prompt = EXTRACT_KEYWORDS_PROMPT.format(
+        job_description=sanitized_jd,
+        output_language=get_language_name(language),
+    )
 
     return await complete_json(
         prompt=prompt,
@@ -709,6 +808,44 @@ def _skill_mentioned_in_text(skill: str, text: str) -> bool:
     return bool(re.search(rf"(?<!\w){escaped}(?!\w)", text.lower()))
 
 
+def extract_skill_source_terms(job_keywords: dict[str, Any]) -> dict[str, str]:
+    """Map a normalized skill to the wording the posting actually used.
+
+    Keyword extraction normalizes skills into the resume's language, so a
+    translated skill ("Knowledge Graphs") no longer appears verbatim in a
+    foreign-language posting ("Wissensgraphen") and would fail the grounding
+    check below. The extractor reports the source-language phrase alongside,
+    which keeps that check exact rather than loosening it.
+
+    Absent or malformed (older cached keyword payloads) simply yields no
+    aliases, leaving the literal check as the only path.
+    """
+    raw = job_keywords.get("skill_source_terms")
+    if not isinstance(raw, dict):
+        return {}
+    terms: dict[str, str] = {}
+    for skill, source in raw.items():
+        if isinstance(skill, str) and isinstance(source, str) and source.strip():
+            terms[_normalize_skill_key(skill)] = source.strip()
+    return terms
+
+
+def skill_grounded_in_jd(
+    skill: str,
+    job_description: str,
+    source_terms: dict[str, str],
+) -> bool:
+    """True when the skill — or the posting's own wording of it — is in the JD.
+
+    This is the anti-fabrication gate: a skill the extractor invented appears
+    in neither form and is rejected.
+    """
+    if _skill_mentioned_in_text(skill, job_description):
+        return True
+    source = source_terms.get(_normalize_skill_key(skill))
+    return bool(source) and _skill_mentioned_in_text(source, job_description)
+
+
 def _build_allowed_skill_target_keys(
     allowed_skill_targets: list[dict[str, Any] | str] | None,
 ) -> set[str]:
@@ -732,6 +869,7 @@ def _extract_jd_skill_index(
 ) -> dict[str, str]:
     """Build a normalized index of explicit JD skills."""
     index: dict[str, str] = {}
+    source_terms = extract_skill_source_terms(job_keywords)
     for field in ("required_skills", "preferred_skills"):
         values = job_keywords.get(field, [])
         if not isinstance(values, list):
@@ -742,7 +880,7 @@ def _extract_jd_skill_index(
             skill = value.strip()
             if skill and (
                 job_description is None
-                or _skill_mentioned_in_text(skill, job_description)
+                or skill_grounded_in_jd(skill, job_description, source_terms)
             ):
                 index.setdefault(_normalize_skill_key(skill), skill)
     return index
@@ -767,9 +905,7 @@ def verify_skill_target_plan(
     review. Other skills are accepted only when they already appear in the
     resume text.
     """
-    original_skills = _extract_skill_index(
-        original_resume_data.get("additional", {}).get("technicalSkills", [])
-    )
+    original_skills = _extract_resume_skill_index(original_resume_data)
     jd_skills = _extract_jd_skill_index(job_keywords, job_description)
     raw_targets = raw_plan.get("target_skills", [])
     accepted: list[dict[str, str]] = []
@@ -847,9 +983,9 @@ async def generate_skill_target_plan(
 ) -> dict[str, Any]:
     """Ask the LLM for a compact skill target plan before editing diffs."""
     output_language = get_language_name(language)
-    existing_skills = original_resume_data.get("additional", {}).get(
-        "technicalSkills", []
-    )
+    # Show the planner every skill the resume actually has — categorized ones
+    # included — so it doesn't propose a "new" skill the candidate already lists.
+    existing_skills = list(_extract_resume_skill_index(original_resume_data).values())
     sanitized_jd = _sanitize_user_input(job_description)
     prompt = SKILL_TARGET_PLAN_PROMPT.format(
         output_language=output_language,
@@ -989,6 +1125,7 @@ async def improve_resume(
 
     # Validate against schema
     validated = ResumeData.model_validate(result)
+    assign_unique_entry_ids(validated)
     return validated.model_dump()
 
 

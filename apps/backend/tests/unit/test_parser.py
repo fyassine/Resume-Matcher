@@ -6,7 +6,15 @@ markdown. This is pure, deterministic logic — the parser module was at ~20%
 coverage with none of it exercised.
 """
 
-from app.services.parser import _extract_markdown_dates, restore_dates_from_markdown
+from unittest.mock import patch
+
+import pytest
+
+from app.services.parser import (
+    _extract_markdown_dates,
+    parse_resume_to_json,
+    restore_dates_from_markdown,
+)
 
 
 class TestExtractMarkdownDates:
@@ -78,3 +86,25 @@ class TestRestoreDatesFromMarkdown:
         markdown = "Jun 2020 - Aug 2021"
         result = restore_dates_from_markdown(parsed, markdown)
         assert result["workExperience"][1]["years"] == "Jun 2020 - Aug 2021"
+
+
+class TestParseResumeToJsonDeduplicatesIds:
+    """Regression test: the LLM's schema example shows one item per array
+    (always "id": 1), so real parses often return every education/experience
+    entry with the same id, which collides as a React key and mixes up
+    description text between entries on the frontend."""
+
+    @pytest.mark.asyncio
+    async def test_duplicate_llm_ids_are_renumbered(self):
+        llm_result = {
+            "education": [
+                {"institution": "TU Munich", "degree": "M.Sc.", "id": 1},
+                {"institution": "TU Munich", "degree": "B.Sc.", "id": 1},
+            ]
+        }
+        with patch("app.services.parser.complete_json", return_value=llm_result):
+            result = await parse_resume_to_json("some markdown")
+
+        assert [e["id"] for e in result["education"]] == [1, 2]
+        assert result["education"][0]["degree"] == "M.Sc."
+        assert result["education"][1]["degree"] == "B.Sc."

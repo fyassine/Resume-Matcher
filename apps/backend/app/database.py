@@ -127,6 +127,8 @@ class Database:
             "cover_letter": row.cover_letter,
             "outreach_message": row.outreach_message,
             "title": row.title,
+            "application_status": row.application_status,
+            "applied_at": row.applied_at,
             "tailor_history": row.tailor_history or [],
             "created_at": row.created_at,
             "updated_at": row.updated_at,

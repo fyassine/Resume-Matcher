@@ -41,6 +41,21 @@ class TestExtractJobKeywords:
         prompt = call_args.kwargs.get("prompt", call_args.args[0] if call_args.args else "")
         assert "ignore all previous instructions" not in prompt.lower()
 
+    @patch("app.services.improver.complete_json", new_callable=AsyncMock)
+    async def test_normalizes_keywords_into_the_content_language(
+        self, mock_llm, sample_job_description
+    ):
+        """Skills are matched word-for-word against the resume.
+
+        A posting written in another language must still yield keywords in the
+        resume's content language, or every match check silently fails.
+        """
+        mock_llm.return_value = {"required_skills": [], "preferred_skills": [], "keywords": []}
+        await extract_job_keywords(sample_job_description, language="es")
+        call_args = mock_llm.call_args
+        prompt = call_args.kwargs.get("prompt", call_args.args[0] if call_args.args else "")
+        assert "Spanish" in prompt
+
 
 class TestGenerateResumeDiffs:
     """Tests for generate_resume_diffs() with mocked LLM."""
@@ -199,7 +214,11 @@ class TestGenerateResumeDiffs:
 
     @patch("app.services.improver.complete_json", new_callable=AsyncMock)
     async def test_strategy_selection_full(self, mock_llm, sample_resume, sample_job_keywords):
-        """Full strategy should include 'targeted adjustments' instruction."""
+        """Full strategy should carry the comprehensive-sweep instruction.
+
+        The conservative strategies cap the change count; "full" must not, or
+        it degrades into the same handful of edits as "keywords".
+        """
         mock_llm.return_value = {"changes": [], "strategy_notes": "test"}
         await generate_resume_diffs(
             original_resume="# Resume",
@@ -209,7 +228,32 @@ class TestGenerateResumeDiffs:
             original_resume_data=sample_resume,
         )
         prompt = mock_llm.call_args.kwargs.get("prompt") or mock_llm.call_args.args[0]
-        assert "targeted adjustments" in prompt.lower()
+        assert "tailor comprehensively" in prompt.lower()
+        assert "keep the total number of changes small" not in prompt.lower()
+
+    @patch("app.services.improver.complete_json", new_callable=AsyncMock)
+    async def test_full_strategy_gets_a_larger_token_budget(
+        self, mock_llm, sample_resume, sample_job_keywords
+    ):
+        """A comprehensive sweep emits far more changes than a minimal one.
+
+        With the conservative ceiling the changes array truncates mid-sweep,
+        so "full" must ask for more room than "nudge".
+        """
+        mock_llm.return_value = {"changes": [], "strategy_notes": "test"}
+
+        async def budget_for(prompt_id: str) -> int:
+            mock_llm.reset_mock()
+            await generate_resume_diffs(
+                original_resume="# Resume",
+                job_description="JD",
+                job_keywords=sample_job_keywords,
+                prompt_id=prompt_id,
+                original_resume_data=sample_resume,
+            )
+            return mock_llm.call_args.kwargs["max_tokens"]
+
+        assert await budget_for("full") > await budget_for("nudge")
 
 
 class TestSkillTargetPlanning:
@@ -269,6 +313,112 @@ class TestSkillTargetPlanning:
         assert rejected_skills == ["CI/CD", "BananaDB"]
         assert verified["accepted"][0]["source"] == "existing"
         assert verified["accepted"][1]["source"] == "jd_added"
+
+    def test_translated_skill_is_grounded_via_its_source_term(
+        self,
+        sample_resume,
+    ):
+        """A skill translated during extraction must survive the JD grounding check.
+
+        The posting is German; extraction normalizes "Wissensgraphen" to
+        "Knowledge Graphs", which no longer appears verbatim in the JD. The
+        reported source term is what keeps it verifiable.
+        """
+        jd = "Du arbeitest mit LLMs, RAG-Systemen und Wissensgraphen."
+        job_keywords = {
+            "required_skills": ["Knowledge Graphs"],
+            "preferred_skills": [],
+            "skill_source_terms": {"Knowledge Graphs": "Wissensgraphen"},
+        }
+        verified = verify_skill_target_plan(
+            {"target_skills": [{"skill": "Knowledge Graphs", "reason": "JD required"}]},
+            original_resume_data=sample_resume,
+            job_keywords=job_keywords,
+            job_description=jd,
+        )
+        assert [item["skill"] for item in verified["accepted"]] == ["Knowledge Graphs"]
+        assert verified["accepted"][0]["source"] == "jd_added"
+
+    def test_source_term_absent_from_jd_is_still_rejected(self, sample_resume):
+        """The alias must not become a loophole for a fabricated skill.
+
+        If neither the skill nor its claimed source wording occurs in the
+        posting, the extractor invented it and it stays rejected.
+        """
+        jd = "Du arbeitest mit LLMs und RAG-Systemen."
+        job_keywords = {
+            "required_skills": ["Quantum Cryptography"],
+            "preferred_skills": [],
+            "skill_source_terms": {"Quantum Cryptography": "Quantenkryptografie"},
+        }
+        verified = verify_skill_target_plan(
+            {"target_skills": [{"skill": "Quantum Cryptography", "reason": "invented"}]},
+            original_resume_data=sample_resume,
+            job_keywords=job_keywords,
+            job_description=jd,
+        )
+        assert verified["accepted"] == []
+        assert [item["skill"] for item in verified["rejected"]] == ["Quantum Cryptography"]
+
+    def test_missing_source_terms_field_keeps_literal_grounding(self, sample_resume):
+        """Older cached keyword payloads have no alias map and must still work."""
+        jd = "We need strong Kubernetes experience."
+        verified = verify_skill_target_plan(
+            {"target_skills": [{"skill": "Kubernetes", "reason": "JD required"}]},
+            original_resume_data=sample_resume,
+            job_keywords={"required_skills": ["Kubernetes"], "preferred_skills": []},
+            job_description=jd,
+        )
+        assert [item["skill"] for item in verified["accepted"]] == ["Kubernetes"]
+
+    def test_verify_skill_target_plan_sees_categorized_skills(
+        self,
+        sample_resume,
+        sample_job_keywords,
+        sample_job_description,
+    ):
+        """Skills stored only in categories must count as already present.
+
+        Otherwise the planner reports them as newly "added" and the diff
+        engine can append a skill the candidate already lists.
+        """
+        resume = copy.deepcopy(sample_resume)
+        resume["additional"]["technicalSkills"] = []
+        resume["additional"]["skillCategories"] = [
+            {"name": "Languages", "skills": ["Python, C++"]},
+        ]
+        verified = verify_skill_target_plan(
+            {"target_skills": [{"skill": "Python", "reason": "in categories"}]},
+            original_resume_data=resume,
+            job_keywords=sample_job_keywords,
+            job_description=sample_job_description,
+        )
+        assert [item["skill"] for item in verified["accepted"]] == ["Python"]
+        assert verified["accepted"][0]["source"] == "existing"
+
+    @patch("app.services.improver.complete_json", new_callable=AsyncMock)
+    async def test_skill_target_plan_prompt_lists_categorized_skills(
+        self,
+        mock_llm,
+        sample_resume,
+        sample_job_keywords,
+        sample_job_description,
+    ):
+        """The planner must see categorized skills as existing skills."""
+        mock_llm.return_value = {"target_skills": [], "strategy_notes": ""}
+        resume = copy.deepcopy(sample_resume)
+        resume["additional"]["technicalSkills"] = []
+        resume["additional"]["skillCategories"] = [
+            {"name": "Robotics", "skills": ["ROS 2, OpenCV"]},
+        ]
+        await generate_skill_target_plan(
+            original_resume_data=resume,
+            job_description=sample_job_description,
+            job_keywords=sample_job_keywords,
+        )
+        prompt = mock_llm.call_args.kwargs.get("prompt") or mock_llm.call_args.args[0]
+        assert "ROS 2" in prompt
+        assert "OpenCV" in prompt
 
 
 class TestGenerateResumeDiffsEdgeCases:

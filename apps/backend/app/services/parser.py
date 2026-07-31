@@ -12,6 +12,7 @@ from app.llm import complete_json, get_llm_config, get_model_name, get_safe_max_
 from app.prompts import PARSE_RESUME_PROMPT
 from app.prompts.templates import RESUME_SCHEMA_EXAMPLE
 from app.schemas import ResumeData
+from app.schemas.models import assign_unique_entry_ids
 
 logger = logging.getLogger(__name__)
 
@@ -173,4 +174,5 @@ async def parse_resume_to_json(markdown_text: str) -> dict[str, Any]:
 
     # Validate against schema
     validated = ResumeData.model_validate(result)
+    assign_unique_entry_ids(validated)
     return validated.model_dump()
