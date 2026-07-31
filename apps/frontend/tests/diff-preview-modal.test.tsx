@@ -6,6 +6,25 @@ import type {
   ResumeFieldDiff,
 } from '@/components/common/resume_previewer_context';
 
+// next/dynamic is stubbed so the rich-text editor resolves synchronously and
+// without Tiptap: these specs cover the modal's selection logic, not the editor.
+vi.mock('next/dynamic', () => ({
+  default: () => {
+    const StubEditor = ({
+      value,
+      onChange,
+      placeholder,
+    }: {
+      value: string;
+      onChange: (html: string) => void;
+      placeholder?: string;
+    }) => (
+      <textarea aria-label={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+    );
+    return StubEditor;
+  },
+}));
+
 vi.mock('@/lib/i18n', () => ({
   useTranslations: () => ({
     t: (key: string) => key,
@@ -128,6 +147,10 @@ describe('DiffPreviewModal — selecting and editing changes', () => {
   const checkboxes = () =>
     screen.getAllByRole('checkbox', { name: 'tailor.diffModal.acceptChange' });
 
+  /** The editor is mounted on demand, so open it before typing. */
+  const openEditor = (i = 0) =>
+    fireEvent.click(screen.getAllByRole('button', { name: 'tailor.diffModal.editChange' })[i]);
+
   it('starts with every change selected and sends no adjustments', () => {
     const onConfirm = renderModal();
 
@@ -165,6 +188,7 @@ describe('DiffPreviewModal — selecting and editing changes', () => {
   it('sends the edited text when the user rewrites a change', () => {
     const onConfirm = renderModal();
 
+    openEditor();
     const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
     expect(editor).toHaveValue('new summary');
     fireEvent.change(editor, { target: { value: 'my own summary' } });
@@ -187,6 +211,7 @@ describe('DiffPreviewModal — selecting and editing changes', () => {
   it('treats an edit back to the original wording as no edit at all', () => {
     const onConfirm = renderModal();
 
+    openEditor();
     const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
     fireEvent.change(editor, { target: { value: 'something else' } });
     fireEvent.change(editor, { target: { value: 'new summary' } });
@@ -198,6 +223,7 @@ describe('DiffPreviewModal — selecting and editing changes', () => {
   it('reset restores the AI wording', () => {
     const onConfirm = renderModal();
 
+    openEditor();
     const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
     fireEvent.change(editor, { target: { value: 'my own summary' } });
     fireEvent.click(screen.getByRole('button', { name: /tailor\.diffModal\.resetEdit/i }));
@@ -213,12 +239,16 @@ describe('DiffPreviewModal — selecting and editing changes', () => {
   it('an unticked change is no longer editable and drops any pending edit', () => {
     const onConfirm = renderModal();
 
+    openEditor();
     const editor = screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })[0];
     fireEvent.change(editor, { target: { value: 'my own summary' } });
     fireEvent.click(checkboxes()[0]);
 
-    // The textarea is replaced by struck-through text once excluded.
-    expect(screen.getAllByRole('textbox', { name: 'tailor.diffModal.editChange' })).toHaveLength(1);
+    // Excluding a change withdraws both its open editor and its Edit control.
+    expect(
+      screen.queryByRole('textbox', { name: 'tailor.diffModal.editChange' })
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'tailor.diffModal.editChange' })).toHaveLength(1);
 
     fireEvent.click(
       screen.getByRole('button', { name: /tailor\.diffModal\.confirmSelectedButton/i })

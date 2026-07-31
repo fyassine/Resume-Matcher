@@ -82,6 +82,9 @@ type TabId =
 const draftKeyFor = (resumeId: string | null): string =>
   resumeId ? resumeDraftKey(resumeId) : LEGACY_RESUME_DRAFT_KEY;
 
+/** How long edits settle before an autosave fires, in ms. */
+const AUTOSAVE_DELAY_MS = 1200;
+
 const SETTINGS_STORAGE_KEY = 'resume_builder_settings';
 const MASTER_SETTINGS_KEY = 'master_resume_settings';
 const USER_DEFAULTS_KEY = 'resume_builder_user_defaults';
@@ -154,6 +157,7 @@ const ResumeBuilderContent = () => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSavedData, setLastSavedData] = useState<ResumeData>(() => initialData);
   const [isSaving, setIsSaving] = useState(false);
+  const [autosaveError, setAutosaveError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [, setLoadingState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [templateSettings, setTemplateSettings] =
@@ -691,48 +695,74 @@ const ResumeBuilderContent = () => {
     }
   }, []);
 
-  const handleSave = async () => {
-    if (!resumeId) {
-      showNotification(t('builder.alerts.saveNotAvailable'), 'warning');
-      return;
-    }
-    try {
-      setIsSaving(true);
-      const nextData = await updateResume(resumeId, resumeData);
-      // sectionMeta (column assignments, order, visibility) is frontend-only layout
-      // state that the backend does not persist. Re-apply it from the outgoing data
-      // so column placements are not lost on save.
-      const mergedData: ResumeData = resumeData.sectionMeta
-        ? { ...nextData, sectionMeta: resumeData.sectionMeta }
-        : nextData;
-      setResumeData(mergedData);
-      setLastSavedData(mergedData);
-      setHasUnsavedChanges(false);
-      localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(mergedData));
-      // Persist this resume's template settings so they're restored on the next visit.
-      // localStorage is an instant local cache; the backend call right after is the
-      // durable source of truth (survives cleared browser data / a different device).
-      const settingsKey = `resume_builder_settings_${resumeId}`;
-      localStorage.setItem(settingsKey, JSON.stringify(templateSettings));
-      if (isMasterResume) {
-        localStorage.setItem(MASTER_SETTINGS_KEY, JSON.stringify(templateSettings));
+  const handleSave = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!resumeId) {
+        // Autosave has nothing to save against yet (no id) — staying quiet here
+        // avoids a modal firing on every keystroke in the unsaved-draft flow.
+        if (!silent) showNotification(t('builder.alerts.saveNotAvailable'), 'warning');
+        return;
       }
-      setLastSavedTemplateSettings(templateSettings);
-      localStorage.setItem('backup_pending', 'true');
       try {
-        await updateTemplateSettings(resumeId, templateSettings);
-      } catch (settingsError) {
-        // Non-fatal: the resume content itself saved fine, and the localStorage
-        // cache above still lets this browser render correctly for now.
-        console.error('Failed to persist template settings server-side:', settingsError);
+        setIsSaving(true);
+        setAutosaveError(null);
+        const nextData = await updateResume(resumeId, resumeData);
+        // sectionMeta (column assignments, order, visibility) is frontend-only layout
+        // state that the backend does not persist. Re-apply it from the outgoing data
+        // so column placements are not lost on save.
+        const mergedData: ResumeData = resumeData.sectionMeta
+          ? { ...nextData, sectionMeta: resumeData.sectionMeta }
+          : nextData;
+        setResumeData(mergedData);
+        setLastSavedData(mergedData);
+        setHasUnsavedChanges(false);
+        localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(mergedData));
+        // Persist this resume's template settings so they're restored on the next visit.
+        // localStorage is an instant local cache; the backend call right after is the
+        // durable source of truth (survives cleared browser data / a different device).
+        const settingsKey = `resume_builder_settings_${resumeId}`;
+        localStorage.setItem(settingsKey, JSON.stringify(templateSettings));
+        if (isMasterResume) {
+          localStorage.setItem(MASTER_SETTINGS_KEY, JSON.stringify(templateSettings));
+        }
+        setLastSavedTemplateSettings(templateSettings);
+        localStorage.setItem('backup_pending', 'true');
+        try {
+          await updateTemplateSettings(resumeId, templateSettings);
+        } catch (settingsError) {
+          // Non-fatal: the resume content itself saved fine, and the localStorage
+          // cache above still lets this browser render correctly for now.
+          console.error('Failed to persist template settings server-side:', settingsError);
+        }
+      } catch (error) {
+        console.error('Failed to save resume:', error);
+        // A modal on every failed autosave would interrupt typing, so autosave
+        // reports inline and leaves hasUnsavedChanges set — the next edit retries
+        // and the beforeunload guard still fires if the user leaves.
+        if (silent) {
+          setAutosaveError(t('builder.alerts.saveFailed'));
+        } else {
+          showNotification(t('builder.alerts.saveFailed'), 'danger');
+        }
+      } finally {
+        setIsSaving(false);
       }
-    } catch (error) {
-      console.error('Failed to save resume:', error);
-      showNotification(t('builder.alerts.saveFailed'), 'danger');
-    } finally {
-      setIsSaving(false);
-    }
-  };
+    },
+    [resumeId, resumeData, templateSettings, isMasterResume, showNotification, t]
+  );
+
+  // Autosave: debounced so a burst of typing becomes one request. Keyed on
+  // hasUnsavedChanges, which only ever goes true from a real user edit (the
+  // loaders set it false), so this cannot fire while a resume is loading.
+  // `isSaving` in the deps means a change made mid-save reschedules rather than
+  // racing the in-flight request.
+  useEffect(() => {
+    if (!resumeId || !hasUnsavedChanges || isSaving) return;
+    const timer = setTimeout(() => {
+      void handleSave({ silent: true });
+    }, AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [resumeId, hasUnsavedChanges, isSaving, resumeData, templateSettings, handleSave]);
 
   /**
    * Revert or reword one of a past tailoring session's changes, from the
@@ -1019,7 +1049,26 @@ const ResumeBuilderContent = () => {
                   {'// '}
                   {resumeId ? t('builder.editMode') : t('builder.createAndPreview')}
                 </span>
-                {hasUnsavedChanges && (
+                {/* Autosave status. Edits persist on their own, so this reports
+                    rather than prompts — the only actionable state is failure. */}
+                {resumeId &&
+                  (autosaveError ? (
+                    <span className="flex items-center gap-1 text-xs font-mono text-destructive bg-[#FEF2F2] px-2 py-1 border border-destructive">
+                      <AlertTriangle className="w-3 h-3" />
+                      {t('builder.autosave.failed')}
+                    </span>
+                  ) : isSaving || hasUnsavedChanges ? (
+                    <span className="flex items-center gap-1 text-xs font-mono text-steel-grey bg-paper-tint px-2 py-1 border border-black">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      {t('builder.autosave.saving')}
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-xs font-mono text-success bg-[#F0FDF4] px-2 py-1 border border-success">
+                      <Check className="w-3 h-3" />
+                      {t('builder.autosave.saved')}
+                    </span>
+                  ))}
+                {!resumeId && hasUnsavedChanges && (
                   <span className="flex items-center gap-1 text-xs font-mono text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-950 px-2 py-1 border border-amber-200 dark:border-amber-800">
                     <AlertTriangle className="w-3 h-3" />
                     {t('builder.unsavedDraft')}
@@ -1050,7 +1099,11 @@ const ResumeBuilderContent = () => {
                     <RotateCcw className="w-4 h-4" />
                     {t('common.reset')}
                   </Button>
-                  <Button size="sm" onClick={handleSave} disabled={!resumeId || isSaving}>
+                  <Button
+                    size="sm"
+                    onClick={() => void handleSave()}
+                    disabled={!resumeId || isSaving}
+                  >
                     <Save className="w-4 h-4" />
                     {isSaving ? t('common.saving') : t('common.save')}
                   </Button>

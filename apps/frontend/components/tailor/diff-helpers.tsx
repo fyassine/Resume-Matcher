@@ -1,6 +1,19 @@
 'use client';
 
+import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { ChevronDown, ChevronRight, AlertTriangle, Pencil, RotateCcw } from 'lucide-react';
+import { SafeHtml } from '@/components/resume/safe-html';
+
+// Matches how the builder's forms load the editor: client-only, so Tiptap stays
+// out of the server bundle.
+const RichTextEditor = dynamic(
+  () => import('@/components/ui/rich-text-editor').then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => <div className="min-h-[70px] border border-black bg-white" aria-busy="true" />,
+  }
+);
 import type {
   ResumeDiffSummary,
   ResumeFieldDiff,
@@ -29,6 +42,7 @@ export interface ChangeSelectionState {
     acceptChange: string;
     editChange: string;
     resetEdit: string;
+    doneEditing: string;
     excluded: string;
   };
 }
@@ -156,10 +170,12 @@ export function ChangeItem({ change, index, selection }: ChangeItemProps) {
   const editable = interactive && isChangeEditable(change);
   const displayValue = editedValue ?? change.new_value;
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // The modal closes on Enter otherwise (see the repo-wide textarea rule).
-    if (e.key === 'Enter') e.stopPropagation();
-  };
+  // Tiptap is heavy and a diff can carry dozens of changes, so the editor is
+  // mounted only for the change being worked on. Everything else renders as
+  // sanitized HTML — which it must, since resume fields hold markup from the
+  // builder's rich-text forms and would otherwise show raw tags.
+  const [isEditing, setIsEditing] = useState(false);
+  const showEditor = editable && accepted && isEditing;
 
   return (
     <div
@@ -185,29 +201,32 @@ export function ChangeItem({ change, index, selection }: ChangeItemProps) {
         </span>
         <div className="flex-1 min-w-0">
           {change.original_value && (
-            <div className="line-through text-destructive font-mono text-sm mb-1 break-words">
-              {change.original_value}
-            </div>
+            <SafeHtml
+              as="div"
+              html={change.original_value}
+              className="line-through text-destructive font-mono text-sm mb-1 break-words"
+            />
           )}
 
-          {editable && accepted ? (
-            <textarea
-              value={displayValue ?? ''}
-              onChange={(e) => selection.onEdit(index, e.target.value)}
-              onKeyDown={handleKeyDown}
-              rows={Math.min(6, Math.max(2, Math.ceil((displayValue?.length ?? 0) / 70)))}
-              aria-label={selection.labels.editChange}
-              className="w-full font-mono text-sm text-ink bg-white border border-black rounded-none p-2 resize-y focus:outline-none focus:border-primary focus:ring-0"
-            />
+          {showEditor ? (
+            <div onKeyDown={(e) => e.key === 'Enter' && e.stopPropagation()}>
+              <RichTextEditor
+                value={displayValue ?? ''}
+                onChange={(html) => selection.onEdit(index, html)}
+                placeholder={selection.labels.editChange}
+                minHeight="70px"
+                preserveHtml
+              />
+            </div>
           ) : (
             displayValue && (
-              <div
+              <SafeHtml
+                as="div"
+                html={displayValue}
                 className={`text-ink-soft font-mono text-sm break-words ${
                   interactive && !accepted ? 'line-through' : ''
                 }`}
-              >
-                {displayValue}
-              </div>
+              />
             )
           )}
 
@@ -218,21 +237,29 @@ export function ChangeItem({ change, index, selection }: ChangeItemProps) {
                   {selection.labels.excluded}
                 </span>
               )}
+              {editable && accepted && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditing((v) => !v)}
+                  aria-label={selection.labels.editChange}
+                  aria-pressed={isEditing}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-primary hover:underline"
+                >
+                  <Pencil className="w-3 h-3" />
+                  {isEditing ? selection.labels.doneEditing : selection.labels.editChange}
+                </button>
+              )}
               {editable && accepted && editedValue !== null && (
                 <button
                   type="button"
+                  // Restores the AI wording but leaves the editor open — the
+                  // user may want to start over rather than stop editing.
                   onClick={() => selection.onResetEdit(index)}
                   className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-primary hover:underline"
                 >
                   <RotateCcw className="w-3 h-3" />
                   {selection.labels.resetEdit}
                 </button>
-              )}
-              {editable && accepted && editedValue === null && (
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-steel-grey">
-                  <Pencil className="w-3 h-3" />
-                  {selection.labels.editChange}
-                </span>
               )}
             </div>
           )}

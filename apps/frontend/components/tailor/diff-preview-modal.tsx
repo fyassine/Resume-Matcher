@@ -98,6 +98,7 @@ export function DiffPreviewModal({
         acceptChange: t('tailor.diffModal.acceptChange'),
         editChange: t('tailor.diffModal.editChange'),
         resetEdit: t('tailor.diffModal.resetEdit'),
+        doneEditing: t('tailor.diffModal.doneEditing'),
         excluded: t('tailor.diffModal.excluded'),
       },
     }),

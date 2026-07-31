@@ -107,6 +107,11 @@
     "previewMode": "Preview Mode",
     "createAndPreview": "Create & Preview",
     "unsavedDraft": "Unsaved Draft",
+    "autosave": {
+      "saving": "Saving...",
+      "saved": "All changes saved",
+      "failed": "Couldn't save — retrying on your next edit"
+    },
     "personalInfo": "Personal Information",
     "summary": "Summary",
     "experience": "Experience",
@@ -620,6 +625,7 @@
       "deselectAll": "Deselect all",
       "acceptChange": "Apply this change",
       "editChange": "Edit this change",
+      "doneEditing": "Done",
       "resetEdit": "Reset to AI version",
       "excluded": "Not applied",
       "summary": "Change Summary",

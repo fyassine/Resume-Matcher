@@ -1,8 +1,7 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Clock, GitCompare, Loader2, Undo2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Clock, GitCompare, Loader2 } from 'lucide-react';
 import {
   DiffSummaryCards,
   DiffChangeSections,
@@ -46,8 +45,19 @@ const SELECTION_LABELS = {
   acceptChange: 'Keep this change applied',
   editChange: 'Edit this change',
   resetEdit: 'Reset to AI version',
+  doneEditing: 'Done',
   excluded: 'Reverted',
 };
+
+/** How long a burst of edits settles before it is sent, in ms. */
+const AUTO_APPLY_DELAY_MS = 700;
+
+/** A stable description of a pending set, for comparing against a failed attempt. */
+function pendingSignature(
+  pending: Map<number, { accepted: boolean; edited: string | null }>
+): string {
+  return JSON.stringify([...pending.entries()].sort((a, b) => a[0] - b[0]));
+}
 
 /** A change's decision as currently recorded on the server. */
 function storedDecision(change: TailorHistoryChange) {
@@ -77,6 +87,8 @@ function EntryCard({ entry, index, total, onApply, isApplying = false }: EntryCa
     new Map()
   );
   const [error, setError] = useState<string | null>(null);
+  // Signature of the last auto-apply that failed, so it isn't retried forever.
+  const failedAttemptRef = useRef<string | null>(null);
 
   const decisionFor = useCallback(
     (changeIndex: number) =>
@@ -134,8 +146,9 @@ function EntryCard({ entry, index, total, onApply, isApplying = false }: EntryCa
     });
   };
 
-  const handleApply = async () => {
+  const handleApply = useCallback(async () => {
     if (!onApply || pending.size === 0) return;
+    const attempt = pendingSignature(pending);
     setError(null);
     const adjustments: ChangeAdjustment[] = [];
     pending.forEach((decision, changeIndex) => {
@@ -154,11 +167,27 @@ function EntryCard({ entry, index, total, onApply, isApplying = false }: EntryCa
 
     try {
       await onApply(index, adjustments);
+      failedAttemptRef.current = null;
       setPending(new Map());
     } catch (err) {
+      // Remember exactly what failed so the auto-apply below doesn't spin on it.
+      // Any further edit changes the signature and re-arms the retry.
+      failedAttemptRef.current = attempt;
       setError(err instanceof Error ? err.message : 'Could not update the resume.');
     }
-  };
+  }, [onApply, pending, entry.detailed_changes, index]);
+
+  // Auto-apply: a decision in this tab *is* the action, so there is no button to
+  // press. Debounced so a burst of typing in an editor becomes one request, and
+  // serialized on `isApplying` so requests can't race each other's resume copy.
+  useEffect(() => {
+    if (!onApply || pending.size === 0 || isApplying) return;
+    if (failedAttemptRef.current === pendingSignature(pending)) return;
+    const timer = setTimeout(() => {
+      void handleApply();
+    }, AUTO_APPLY_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [onApply, pending, isApplying, handleApply]);
 
   const formattedDate = (() => {
     try {
@@ -251,8 +280,8 @@ function EntryCard({ entry, index, total, onApply, isApplying = false }: EntryCa
           {selection && (
             <p className="font-mono text-[11px] text-steel-grey">
               {'// '}
-              Untick a change to revert it in this resume, or edit its wording. Applying updates the
-              saved resume.
+              Untick a change to revert it in this resume, or edit its wording. Changes save to the
+              resume automatically.
             </p>
           )}
 
@@ -272,42 +301,22 @@ function EntryCard({ entry, index, total, onApply, isApplying = false }: EntryCa
           )}
 
           {selection && (
-            <div className="flex items-center justify-between gap-3 border-t-2 border-black pt-3">
-              <span className="font-mono text-xs text-steel-grey">
-                {pending.size === 0
-                  ? 'No pending changes'
-                  : `${pending.size} pending change${pending.size === 1 ? '' : 's'}`}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setPending(new Map());
-                    setError(null);
-                  }}
-                  disabled={pending.size === 0 || isApplying}
-                  className="gap-2"
-                >
-                  <Undo2 className="w-3 h-3" />
-                  Discard
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={handleApply}
-                  disabled={pending.size === 0 || isApplying}
-                  className="gap-2"
-                >
-                  {isApplying ? (
-                    <>
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Applying...
-                    </>
-                  ) : (
-                    'Apply to resume'
-                  )}
-                </Button>
-              </div>
+            <div className="flex items-center gap-2 border-t-2 border-black pt-3 min-h-[1.5rem]">
+              {isApplying || pending.size > 0 ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin text-steel-grey" />
+                  <span className="font-mono text-xs text-steel-grey uppercase tracking-wider">
+                    Saving...
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3 h-3 text-success" />
+                  <span className="font-mono text-xs text-steel-grey uppercase tracking-wider">
+                    All changes saved
+                  </span>
+                </>
+              )}
             </div>
           )}
         </div>
