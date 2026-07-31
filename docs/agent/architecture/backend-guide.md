@@ -127,6 +127,23 @@ the builder's Tailor tab is server-backed like the cover letter rather than
 localStorage-only. New columns on existing databases are added by
 `db_engine._ADDED_COLUMNS` (`create_all` only creates missing *tables*).
 
+Each recorded change (`TailorHistoryChange`) carries its **live decision state**
+(`accepted`, `edited_value`), not just the diff, because the Tailor tab can revert or
+reword a change long after tailoring ran:
+`POST /resumes/{id}/tailor-history/adjust` takes `{entry_index, resume_data,
+adjustments}` and calls `improver.apply_history_adjustments()`.
+
+That function models a decision as a **transition**, not a re-application: each change
+contributes `accepted ? (edited_value ?? new_value) : original_value` (where `None` =
+"contributes nothing"), so add/remove/modify and untick/re-tick/edit all reduce to
+swapping a previous value for a desired one. That uniformity is what makes re-toggling
+idempotent. `resume_data` is the builder's live copy, so unsaved edits are never
+clobbered; if a field no longer holds the value the change last contributed, the user
+hand-edited it since — the transition is skipped, reported in `warnings`, and the
+decision is *not* recorded (so the checkbox doesn't lie). Whole-entry paths
+(`workExperience[0]`) cannot be re-decided at all: only a formatted label was recorded,
+never the structured original.
+
 ## Error Handling
 
 Log details server-side, generic messages to clients:

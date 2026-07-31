@@ -40,6 +40,9 @@ from app.schemas import (
     ResumeSummary,
     ResumeUploadResponse,
     RawResume,
+    TailorHistoryAdjustRequest,
+    TailorHistoryAdjustResponse,
+    TailorHistoryChange,
     TailorHistoryEntry,
     TemplateSettings,
     UpdateApplicationStatusRequest,
@@ -55,6 +58,7 @@ from app.services.improver import (
     MONTH_PATTERN,
     ChangeAdjustmentError,
     apply_change_adjustments,
+    apply_history_adjustments,
     apply_diffs,
     extract_job_keywords,
     generate_improvements,
@@ -1401,7 +1405,12 @@ async def improve_resume_confirm_endpoint(
             tailor_history.append(
                 TailorHistoryEntry(
                     diff_summary=diff_summary,
-                    detailed_changes=detailed_changes or [],
+                    # ResumeFieldDiff -> TailorHistoryChange: same fields plus the
+                    # decision state, which starts as "accepted, unedited" since
+                    # this diff is by construction what was just applied.
+                    detailed_changes=[
+                        change.model_dump() for change in (detailed_changes or [])
+                    ],
                     tailored_at=datetime.now(timezone.utc).isoformat(),
                 ).model_dump()
             )
@@ -2178,6 +2187,95 @@ async def update_title(resume_id: str, request: UpdateTitleRequest) -> dict:
     title = request.title.strip()[:80]
     await db.update_resume(resume_id, {"title": title})
     return {"message": "Title updated successfully"}
+
+
+@router.post(
+    "/{resume_id}/tailor-history/adjust",
+    response_model=TailorHistoryAdjustResponse,
+)
+async def adjust_tailor_history(
+    resume_id: str, request: TailorHistoryAdjustRequest
+) -> TailorHistoryAdjustResponse:
+    """Re-decide changes from a past tailoring session, from the builder.
+
+    Unticking a change reverts just that edit; rewriting one replaces its text.
+    The decision state is stored back on the history entry so the Tailor tab
+    still reflects it after a reload.
+    """
+    resume = await db.get_resume(resume_id)
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    raw_history = resume.get("tailor_history") or []
+    if request.entry_index >= len(raw_history):
+        raise HTTPException(status_code=404, detail="Tailoring session not found")
+
+    try:
+        history = [TailorHistoryEntry.model_validate(item) for item in raw_history]
+    except Exception as e:
+        logger.error("Corrupt tailor_history on resume %s: %s", resume_id, e)
+        raise HTTPException(
+            status_code=500,
+            detail="Could not read the tailoring history. Please try again.",
+        )
+
+    entry = history[request.entry_index]
+    stage = "apply_adjustments"
+    try:
+        updated_data, updated_changes, warnings = apply_history_adjustments(
+            request.resume_data.model_dump(),
+            entry.detailed_changes,
+            request.adjustments,
+        )
+    except ChangeAdjustmentError as e:
+        logger.warning(
+            "Tailor-history adjust rejected for resume=%s entry=%s: %s",
+            resume_id,
+            request.entry_index,
+            e,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail="Your change selections no longer match this tailoring session.",
+        )
+
+    try:
+        stage = "validate_schema"
+        normalized = ResumeData.model_validate(updated_data)
+        entry.detailed_changes = [
+            TailorHistoryChange.model_validate(change) for change in updated_changes
+        ]
+        history[request.entry_index] = entry
+
+        stage = "persist"
+        await db.update_resume(
+            resume_id,
+            {
+                "processed_data": normalized.model_dump(),
+                "content": json.dumps(normalized.model_dump(), indent=2),
+                "tailor_history": [item.model_dump() for item in history],
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            "Failed to adjust tailor history for resume %s at stage %s: %s",
+            resume_id,
+            stage,
+            e,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to update the tailored resume. Please try again.",
+        )
+
+    return TailorHistoryAdjustResponse(
+        request_id=str(uuid4()),
+        processed_resume=normalized,
+        tailor_history=history,
+        warnings=warnings,
+    )
 
 
 @router.patch("/{resume_id}/template-settings")

@@ -1910,6 +1910,210 @@ def apply_change_adjustments(
     return result, warnings
 
 
+# ---------------------------------------------------------------------------
+# Re-deciding a past tailoring session (builder Tailor tab)
+#
+# The modal's version above works forward from a preview. Here the changes are
+# already applied to a saved resume, so a decision is a *transition*: whatever
+# value the change currently contributes gets swapped for whatever the new
+# decision asks for. Modelling it that way makes untick/re-tick/edit/re-edit all
+# the same operation, and makes re-toggling idempotent.
+# ---------------------------------------------------------------------------
+
+
+def _decided_value(
+    change: ResumeFieldDiff | Any, accepted: bool, edited_value: str | None
+) -> str | None:
+    """The text a change contributes to the resume under a given decision.
+
+    ``None`` means "contributes nothing" — an accepted removal, or a rejected
+    addition. That uniformity is what lets one transition routine cover
+    add/remove/modify without branching on ``change_type``.
+    """
+    if accepted:
+        if edited_value is not None:
+            return edited_value or None
+        return change.new_value
+    return change.original_value
+
+
+def _transition_string_field(
+    resume: dict[str, Any],
+    change: ResumeFieldDiff | Any,
+    previous: str | None,
+    desired: str | None,
+) -> str | None:
+    """Swap a scalar field (summary, an education entry's description)."""
+    current, resolved = _resolve_path(resume, change.field_path)
+    if not resolved:
+        return f"Could not find {change.field_path} in the resume; skipped."
+    current_text = (current or "").strip() if isinstance(current, str) else ""
+    if current_text != (previous or "").strip():
+        return (
+            f"{change.field_path} was edited since tailoring; left it as it is."
+        )
+    _set_nested_string(resume, change.field_path, desired or "")
+    return None
+
+
+def _transition_list_item(
+    items: list[str],
+    previous: str | None,
+    desired: str | None,
+    *,
+    casefold: bool,
+    label: str,
+) -> str | None:
+    """Swap one entry inside a string list (skills, bullets, certs, …)."""
+    replace = _replace_first_casefold if casefold else _replace_first
+    remove = _remove_first_casefold if casefold else _remove_first
+    contains = (
+        _contains_casefold if casefold else (lambda haystack, needle: needle in haystack)
+    )
+
+    if previous is None and desired is None:
+        return None
+    if previous is None:
+        if not contains(items, desired):
+            items.append(desired)
+        return None
+    if desired is None:
+        # A failed removal means the value is already gone — the user deleted or
+        # reworded it by hand. The desired state (absent) holds either way, so
+        # this is a success, not something to warn about.
+        remove(items, previous)
+        return None
+    if previous == desired:
+        return None
+    if not replace(items, previous, desired):
+        if contains(items, desired):
+            return None  # Already in the desired state — nothing to do.
+        return f"{label} was edited since tailoring; left it as it is."
+    return None
+
+
+def apply_history_adjustments(
+    resume_data: dict[str, Any],
+    changes: list[Any],
+    adjustments: list[Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+    """Re-decide changes from a past tailoring session against a saved resume.
+
+    Args:
+        resume_data: The resume as it stands now (the builder's live copy).
+        changes: The history entry's recorded changes, each carrying the
+            decision currently in force (``accepted`` / ``edited_value``).
+        adjustments: New decisions, addressed by ``index`` into ``changes``.
+
+    Returns:
+        (updated resume data, updated change records, warnings). Never mutates
+        its arguments.
+
+    Raises:
+        ChangeAdjustmentError: An adjustment points outside the recorded list,
+            repeats an index, or describes a different change than the one
+            recorded at that index.
+    """
+    result = copy.deepcopy(resume_data)
+    updated_changes = [
+        change.model_dump() if hasattr(change, "model_dump") else dict(change)
+        for change in changes
+    ]
+    warnings: list[str] = []
+
+    seen: set[int] = set()
+    for adjustment in adjustments:
+        index = adjustment.index
+        if index >= len(changes):
+            raise ChangeAdjustmentError(
+                f"Change {index} is outside the recorded change list"
+            )
+        if index in seen:
+            raise ChangeAdjustmentError(f"Duplicate adjustment for change {index}")
+        seen.add(index)
+
+        change = changes[index]
+        if not _adjustment_matches(change, adjustment):
+            raise ChangeAdjustmentError(
+                f"Change {index} no longer matches the recorded change"
+            )
+
+        previous = _decided_value(
+            change, getattr(change, "accepted", True), getattr(change, "edited_value", None)
+        )
+        desired = _decided_value(change, adjustment.accepted, adjustment.edited_value)
+
+        warning: str | None = None
+        if previous != desired:
+            field_path = change.field_path
+
+            if field_path == "summary":
+                warning = _transition_string_field(result, change, previous, desired)
+            elif field_path in _SET_LIKE_LIST_PATHS:
+                parent_key, list_key = _SET_LIKE_LIST_PATHS[field_path]
+                parent = result.get(parent_key)
+                if not isinstance(parent, dict):
+                    parent = {}
+                    result[parent_key] = parent
+                items = _string_list_at(parent, list_key)
+                if items is None:
+                    warning = f"{field_path} is not a list; skipped."
+                else:
+                    warning = _transition_list_item(
+                        items, previous, desired, casefold=True, label=field_path
+                    )
+            else:
+                description_match = _ENTRY_DESCRIPTION_PATH_RE.match(field_path)
+                if description_match is not None and change.field_type == "description":
+                    key = description_match.group(1)
+                    entry_index = int(description_match.group(2))
+                    entries = result.get(key)
+                    if not isinstance(entries, list) or entry_index >= len(entries):
+                        warning = f"Could not find {field_path}; skipped."
+                    else:
+                        entry = entries[entry_index]
+                        bullets = (
+                            _string_list_at(entry, "description")
+                            if isinstance(entry, dict)
+                            else None
+                        )
+                        if bullets is None:
+                            warning = f"{field_path} is not a list; skipped."
+                        else:
+                            warning = _transition_list_item(
+                                bullets,
+                                previous,
+                                desired,
+                                casefold=False,
+                                label=field_path,
+                            )
+                elif description_match is not None:
+                    warning = _transition_string_field(result, change, previous, desired)
+                elif _ENTRY_PATH_RE.match(field_path) is not None:
+                    # Only a formatted label was recorded for whole-entry
+                    # changes, not the structured original, so there is nothing
+                    # to restore them from after the fact.
+                    warning = (
+                        f"Whole-entry changes ({field_path}) cannot be changed "
+                        "after tailoring; left as it is."
+                    )
+                else:
+                    raise ChangeAdjustmentError(
+                        f"Unsupported change path: {field_path}"
+                    )
+
+        if warning:
+            warnings.append(warning)
+            continue  # The resume didn't move, so don't record the new decision.
+
+        updated_changes[index]["accepted"] = adjustment.accepted
+        updated_changes[index]["edited_value"] = (
+            adjustment.edited_value if adjustment.accepted else None
+        )
+
+    return result, updated_changes, warnings
+
+
 def generate_improvements(job_keywords: dict[str, Any]) -> list[dict[str, Any]]:
     """Generate improvement suggestions based on job keywords.
 

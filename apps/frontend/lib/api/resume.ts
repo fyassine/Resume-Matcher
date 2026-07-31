@@ -30,11 +30,28 @@ interface ResumeResponse {
   };
 }
 
+/**
+ * A recorded change plus the decision currently in force for it. The builder's
+ * Tailor tab can un-apply or reword a change long after tailoring ran, so this
+ * is live state rather than a write-once log line.
+ */
+export interface TailorHistoryChange extends ResumeFieldDiff {
+  accepted: boolean;
+  edited_value?: string | null;
+}
+
 /** One persisted tailoring session, backing the builder's Tailor tab. */
 export interface TailorHistoryEntry {
   diff_summary: ResumeDiffSummary;
-  detailed_changes: ResumeFieldDiff[];
+  detailed_changes: TailorHistoryChange[];
   tailored_at: string;
+}
+
+export interface TailorHistoryAdjustResult {
+  request_id: string;
+  processed_resume: ResumeData;
+  tailor_history: TailorHistoryEntry[];
+  warnings: string[];
 }
 
 /**
@@ -545,4 +562,29 @@ export async function fetchJobDescription(resumeId: string): Promise<JobDescript
     throw new Error(`Failed to fetch job description (status ${res.status}): ${text}`);
   }
   return res.json();
+}
+
+/**
+ * Re-decide changes from a past tailoring session (builder Tailor tab).
+ *
+ * `resumeData` is the builder's live copy, so a decision applied here never
+ * clobbers edits made since the page loaded. Returns the updated resume and the
+ * history with the new decision state recorded, plus any changes the server
+ * declined to touch (e.g. a field hand-edited since tailoring).
+ */
+export async function adjustTailorHistory(
+  resumeId: string,
+  entryIndex: number,
+  resumeData: ResumeData,
+  adjustments: ChangeAdjustment[]
+): Promise<TailorHistoryAdjustResult> {
+  const res = await apiPost(
+    `/resumes/${encodeURIComponent(normalizeResumeId(resumeId))}/tailor-history/adjust`,
+    { entry_index: entryIndex, resume_data: resumeData, adjustments }
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Failed to update tailored changes (status ${res.status}): ${text}`);
+  }
+  return (await res.json()) as TailorHistoryAdjustResult;
 }

@@ -629,12 +629,63 @@ class ChangeAdjustment(BaseModel):
     )
 
 
+class TailorHistoryChange(BaseModel):
+    """A recorded change plus the decision currently in force for it.
+
+    The builder's Tailor tab lets a change be un-applied or reworded long after
+    the tailoring ran, so each recorded change carries its live decision state
+    rather than being a write-once log line. A freshly confirmed tailoring
+    records every change as ``accepted`` with no edit.
+    """
+
+    field_path: str
+    field_type: Literal[
+        "skill",
+        "description",
+        "summary",
+        "certification",
+        "experience",
+        "research",
+        "education",
+        "project",
+        "language",
+        "award",
+    ]
+    change_type: Literal["added", "removed", "modified"]
+    original_value: str | None = None
+    new_value: str | None = None
+    confidence: Literal["low", "medium", "high"] = "medium"
+    accepted: bool = True
+    edited_value: str | None = None
+
+
 class TailorHistoryEntry(BaseModel):
     """One persisted tailoring session's diff, shown in the builder Tailor tab."""
 
     diff_summary: ResumeDiffSummary
-    detailed_changes: list[ResumeFieldDiff] = Field(default_factory=list)
+    detailed_changes: list[TailorHistoryChange] = Field(default_factory=list)
     tailored_at: str
+
+
+class TailorHistoryAdjustRequest(BaseModel):
+    """Revisit a past tailoring session's changes from the builder.
+
+    ``resume_data`` is the builder's current (possibly unsaved) resume, so
+    applying a decision never clobbers edits made since the page loaded.
+    """
+
+    entry_index: int = Field(ge=0, description="Which history entry to adjust")
+    resume_data: ResumeData
+    adjustments: list[ChangeAdjustment] = Field(default_factory=list)
+
+
+class TailorHistoryAdjustResponse(BaseModel):
+    """Result of re-deciding part of a past tailoring session."""
+
+    request_id: str
+    processed_resume: ResumeData
+    tailor_history: list[TailorHistoryEntry] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 # ResumeFetchData references TailorHistoryEntry as a forward ref because the

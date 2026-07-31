@@ -781,3 +781,200 @@ class TestSelectiveChangeConfirm:
             resp = await client.get("/api/v1/resumes", params={"resume_id": resume_id})
         assert resp.status_code == 200
         assert resp.json()["data"]["tailor_history"] == []
+
+
+class TestTailorHistoryAdjust:
+    """Re-deciding an applied tailoring from the builder's Tailor tab.
+
+    Runs a real tailoring through preview -> confirm, then drives
+    ``POST /resumes/{id}/tailor-history/adjust`` against the persisted resume
+    and asserts the *stored* resume and history both move.
+    """
+
+    async def _tailored_resume(self, isolated_db, sample_resume):
+        """Confirm a tailoring and return (tailored_id, master summary)."""
+        improved = ResumeData.model_validate(copy.deepcopy(sample_resume)).model_dump()
+        improved["summary"] = "Model-written summary for a platform role."
+        improved["additional"]["technicalSkills"] = [
+            *sample_resume["additional"]["technicalSkills"],
+            "Kubernetes",
+        ]
+
+        helper = TestSelectiveChangeConfirm()
+        resume_id, job_id, preview = await helper._preview(
+            isolated_db, sample_resume, improved
+        )
+        resp = await helper._confirm(improved, resume_id, job_id, preview, [])
+        assert resp.status_code == 200, resp.text
+        return resp.json()["data"]["resume_id"]
+
+    async def test_unticking_a_change_reverts_it_in_the_saved_resume(
+        self, isolated_db, sample_resume
+    ):
+        tailored_id = await self._tailored_resume(isolated_db, sample_resume)
+        stored = await isolated_db.get_resume(tailored_id)
+        changes = stored["tailor_history"][0]["detailed_changes"]
+        summary_idx = next(
+            i for i, c in enumerate(changes) if c["field_path"] == "summary"
+        )
+        assert changes[summary_idx]["accepted"] is True
+
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{tailored_id}/tailor-history/adjust",
+                json={
+                    "entry_index": 0,
+                    "resume_data": stored["processed_data"],
+                    "adjustments": [
+                        {**changes[summary_idx], "index": summary_idx, "accepted": False}
+                    ],
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["warnings"] == []
+        assert body["processed_resume"]["summary"] == sample_resume["summary"]
+
+        # The database moved too — not just the response.
+        after = await isolated_db.get_resume(tailored_id)
+        assert after["processed_data"]["summary"] == sample_resume["summary"]
+        # ...and the skill change the user left alone survived.
+        assert "Kubernetes" in after["processed_data"]["additional"]["technicalSkills"]
+        # The decision is remembered, so the checkbox stays unticked on reload.
+        assert after["tailor_history"][0]["detailed_changes"][summary_idx]["accepted"] is False
+
+    async def test_editing_a_change_rewrites_the_saved_resume(
+        self, isolated_db, sample_resume
+    ):
+        tailored_id = await self._tailored_resume(isolated_db, sample_resume)
+        stored = await isolated_db.get_resume(tailored_id)
+        changes = stored["tailor_history"][0]["detailed_changes"]
+        summary_idx = next(
+            i for i, c in enumerate(changes) if c["field_path"] == "summary"
+        )
+
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{tailored_id}/tailor-history/adjust",
+                json={
+                    "entry_index": 0,
+                    "resume_data": stored["processed_data"],
+                    "adjustments": [
+                        {
+                            **changes[summary_idx],
+                            "index": summary_idx,
+                            "accepted": True,
+                            "edited_value": "A summary in my own voice.",
+                        }
+                    ],
+                },
+            )
+        assert resp.status_code == 200, resp.text
+
+        after = await isolated_db.get_resume(tailored_id)
+        assert after["processed_data"]["summary"] == "A summary in my own voice."
+        recorded = after["tailor_history"][0]["detailed_changes"][summary_idx]
+        assert recorded["edited_value"] == "A summary in my own voice."
+
+    async def test_untick_then_retick_restores_the_tailored_wording(
+        self, isolated_db, sample_resume
+    ):
+        tailored_id = await self._tailored_resume(isolated_db, sample_resume)
+        stored = await isolated_db.get_resume(tailored_id)
+        tailored_summary = stored["processed_data"]["summary"]
+        changes = stored["tailor_history"][0]["detailed_changes"]
+        idx = next(i for i, c in enumerate(changes) if c["field_path"] == "summary")
+
+        async def adjust(accepted: bool):
+            current = await isolated_db.get_resume(tailored_id)
+            entry_changes = current["tailor_history"][0]["detailed_changes"]
+            async with _new_client() as client:
+                return await client.post(
+                    f"/api/v1/resumes/{tailored_id}/tailor-history/adjust",
+                    json={
+                        "entry_index": 0,
+                        "resume_data": current["processed_data"],
+                        "adjustments": [
+                            {**entry_changes[idx], "index": idx, "accepted": accepted}
+                        ],
+                    },
+                )
+
+        assert (await adjust(False)).status_code == 200
+        assert (await isolated_db.get_resume(tailored_id))["processed_data"][
+            "summary"
+        ] == sample_resume["summary"]
+
+        assert (await adjust(True)).status_code == 200
+        assert (await isolated_db.get_resume(tailored_id))["processed_data"][
+            "summary"
+        ] == tailored_summary
+
+    async def test_a_hand_edited_field_is_reported_and_left_alone(
+        self, isolated_db, sample_resume
+    ):
+        tailored_id = await self._tailored_resume(isolated_db, sample_resume)
+        stored = await isolated_db.get_resume(tailored_id)
+        changes = stored["tailor_history"][0]["detailed_changes"]
+        idx = next(i for i, c in enumerate(changes) if c["field_path"] == "summary")
+
+        # The builder's live copy has a manual edit the tailoring never made.
+        live = copy.deepcopy(stored["processed_data"])
+        live["summary"] = "I rewrote this myself after tailoring."
+
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{tailored_id}/tailor-history/adjust",
+                json={
+                    "entry_index": 0,
+                    "resume_data": live,
+                    "adjustments": [{**changes[idx], "index": idx, "accepted": False}],
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["warnings"], "a clobbered hand-edit must be reported"
+        assert body["processed_resume"]["summary"] == "I rewrote this myself after tailoring."
+
+    async def test_unknown_entry_index_is_404(self, isolated_db, sample_resume):
+        tailored_id = await self._tailored_resume(isolated_db, sample_resume)
+        stored = await isolated_db.get_resume(tailored_id)
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{tailored_id}/tailor-history/adjust",
+                json={
+                    "entry_index": 9,
+                    "resume_data": stored["processed_data"],
+                    "adjustments": [],
+                },
+            )
+        assert resp.status_code == 404
+
+    async def test_mismatched_adjustment_is_rejected_without_persisting(
+        self, isolated_db, sample_resume
+    ):
+        tailored_id = await self._tailored_resume(isolated_db, sample_resume)
+        stored = await isolated_db.get_resume(tailored_id)
+        changes = stored["tailor_history"][0]["detailed_changes"]
+        idx = next(i for i, c in enumerate(changes) if c["field_path"] == "summary")
+
+        async with _new_client() as client:
+            resp = await client.post(
+                f"/api/v1/resumes/{tailored_id}/tailor-history/adjust",
+                json={
+                    "entry_index": 0,
+                    "resume_data": stored["processed_data"],
+                    "adjustments": [
+                        {
+                            **changes[idx],
+                            "index": idx,
+                            "new_value": "never recorded",
+                            "accepted": False,
+                        }
+                    ],
+                },
+            )
+        assert resp.status_code == 400, resp.text
+
+        after = await isolated_db.get_resume(tailored_id)
+        assert after["processed_data"]["summary"] == stored["processed_data"]["summary"]

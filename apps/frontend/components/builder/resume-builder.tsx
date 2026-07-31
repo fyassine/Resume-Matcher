@@ -42,6 +42,8 @@ import {
   generateCoverLetter,
   generateOutreachMessage,
   fetchJobDescription,
+  adjustTailorHistory,
+  type ChangeAdjustment,
   type JobKeywordsResponse,
 } from '@/lib/api/resume';
 import { JDComparisonView } from './jd-comparison-view';
@@ -228,6 +230,12 @@ const ResumeBuilderContent = () => {
 
   // Tailor diff history — per-resume log persisted in localStorage
   const [tailorDiffHistory, setTailorDiffHistory] = useState<TailorDiffEntry[]>([]);
+  const [isAdjustingTailor, setIsAdjustingTailor] = useState(false);
+  const [tailorAdjustWarnings, setTailorAdjustWarnings] = useState<string[]>([]);
+  // Server-backed history is a live control surface (revert/reword a past
+  // change); the legacy localStorage log has no server record to write back
+  // to, so it stays read-only.
+  const [tailorHistoryIsServerBacked, setTailorHistoryIsServerBacked] = useState(false);
 
   // AI Regenerate wizard
   const regenerateWizard = useRegenerateWizard({
@@ -391,6 +399,10 @@ const ResumeBuilderContent = () => {
   // tailored before it moved server-side still show their sessions. The API
   // load above overwrites this whenever the server has a record.
   useEffect(() => {
+    // Reset first: switching resumes must not carry the previous one's
+    // server-backed flag, or a legacy history would look editable.
+    setTailorHistoryIsServerBacked(false);
+    setTailorAdjustWarnings([]);
     if (!resumeId || typeof window === 'undefined') {
       setTailorDiffHistory([]);
       return;
@@ -482,6 +494,7 @@ const ResumeBuilderContent = () => {
           // over the legacy localStorage copy the effect below may have set.
           if (data.tailor_history && data.tailor_history.length > 0) {
             setTailorDiffHistory(data.tailor_history as TailorDiffEntry[]);
+            setTailorHistoryIsServerBacked(true);
           }
           // Prefer processed_resume if available
           if (data.processed_resume) {
@@ -681,6 +694,45 @@ const ResumeBuilderContent = () => {
       setIsSaving(false);
     }
   };
+
+  /**
+   * Revert or reword one of a past tailoring session's changes, from the
+   * Tailor tab. The server applies the decision to the resume we send (our live
+   * copy, so unsaved edits aren't clobbered), persists both the resume and the
+   * updated decision state, and hands back the result — which becomes the new
+   * saved baseline here, since it is now what the database holds.
+   */
+  const handleAdjustTailorHistory = useCallback(
+    async (entryIndex: number, adjustments: ChangeAdjustment[]) => {
+      if (!resumeId) {
+        showNotification(t('builder.alerts.saveNotAvailable'), 'warning');
+        return;
+      }
+      setIsAdjustingTailor(true);
+      setTailorAdjustWarnings([]);
+      try {
+        const result = await adjustTailorHistory(resumeId, entryIndex, resumeData, adjustments);
+        // sectionMeta is frontend-only layout state the backend never stores;
+        // re-apply it so column placements survive, exactly as handleSave does.
+        const merged: ResumeData = resumeData.sectionMeta
+          ? { ...result.processed_resume, sectionMeta: resumeData.sectionMeta }
+          : result.processed_resume;
+        setResumeData(merged);
+        setLastSavedData(merged);
+        setHasUnsavedChanges(false);
+        setTailorDiffHistory(result.tailor_history as TailorDiffEntry[]);
+        setTailorAdjustWarnings(result.warnings ?? []);
+        try {
+          localStorage.setItem(draftKeyFor(resumeId), JSON.stringify(merged));
+        } catch {
+          // Quota / privacy mode — the server copy is the durable one.
+        }
+      } finally {
+        setIsAdjustingTailor(false);
+      }
+    },
+    [resumeId, resumeData, showNotification, t]
+  );
 
   const handleReset = () => {
     setResumeData(lastSavedData);
@@ -1443,7 +1495,14 @@ const ResumeBuilderContent = () => {
               )}
 
               {/* Tailor Diff History */}
-              {activeTab === 'tailor' && <TailorDiffPanel entries={tailorDiffHistory} />}
+              {activeTab === 'tailor' && (
+                <TailorDiffPanel
+                  entries={tailorDiffHistory}
+                  onApply={tailorHistoryIsServerBacked ? handleAdjustTailorHistory : undefined}
+                  isApplying={isAdjustingTailor}
+                  warnings={tailorAdjustWarnings}
+                />
+              )}
             </div>
           </div>
         </div>
