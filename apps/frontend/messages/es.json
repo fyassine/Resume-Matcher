@@ -160,6 +160,10 @@
       "unknownSectionType": "Tipo de sección desconocido: {type}",
       "unknownDefaultSection": "Sección predeterminada desconocida: {section}"
     },
+    "listItem": {
+      "hideEntry": "Hide entry",
+      "showEntry": "Show entry"
+    },
     "sectionHeader": {
       "renameSection": "Renombrar sección",
       "customTag": "Personalizada",

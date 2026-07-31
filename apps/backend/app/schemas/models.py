@@ -139,6 +139,7 @@ class Experience(BaseModel):
     """Work experience entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     title: str = ""
     company: str = ""
     location: str | None = None
@@ -157,6 +158,7 @@ class Education(BaseModel):
     """Education entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     institution: str = ""
     degree: str = ""
     years: str = ""
@@ -172,6 +174,7 @@ class Project(BaseModel):
     """Personal project entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     name: str = ""
     role: str = ""
     years: str = ""
@@ -189,6 +192,7 @@ class Hobby(BaseModel):
     """Hobby entry."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     name: str = ""
     where: str | None = None
     years: str = ""
@@ -251,6 +255,7 @@ class CustomSectionItem(BaseModel):
     """Generic item for custom item-based sections."""
 
     id: int = 0
+    isHidden: bool = False  # Entry kept in the builder but omitted from the rendered resume
     title: str = ""  # Primary title
     subtitle: str | None = None  # Secondary info (company, institution, etc.)
     location: str | None = None

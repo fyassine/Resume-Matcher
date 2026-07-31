@@ -160,6 +160,10 @@
       "unknownSectionType": "不明なセクションタイプ：{type}",
       "unknownDefaultSection": "不明なデフォルトセクション：{section}"
     },
+    "listItem": {
+      "hideEntry": "Hide entry",
+      "showEntry": "Show entry"
+    },
     "sectionHeader": {
       "renameSection": "セクション名を変更",
       "customTag": "カスタム",

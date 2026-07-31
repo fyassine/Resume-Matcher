@@ -308,6 +308,82 @@ def _restore_original_dates(
     return result
 
 
+_HIDEABLE_SECTION_KEYS: tuple[str, ...] = (
+    "workExperience",
+    "research",
+    "education",
+    "personalProjects",
+    "hobbies",
+)
+
+
+def _restore_hidden_flags_in_items(
+    orig_items: list[Any],
+    result_items: list[Any],
+) -> None:
+    """Copy ``isHidden`` from original entries onto the tailored ones, in place.
+
+    Matches on the entry ``id`` when the original id is present in the result
+    (entries survive tailoring but may be reordered), otherwise falls back to
+    positional matching like the other safety nets in this module.
+    """
+    by_id: dict[Any, bool] = {}
+    for orig_item in orig_items:
+        if not isinstance(orig_item, dict):
+            continue
+        item_id = orig_item.get("id")
+        if item_id is not None:
+            by_id[item_id] = bool(orig_item.get("isHidden", False))
+
+    for idx, result_item in enumerate(result_items):
+        if not isinstance(result_item, dict):
+            continue
+        item_id = result_item.get("id")
+        if item_id is not None and item_id in by_id:
+            result_item["isHidden"] = by_id[item_id]
+            continue
+        if idx < len(orig_items) and isinstance(orig_items[idx], dict):
+            result_item["isHidden"] = bool(orig_items[idx].get("isHidden", False))
+
+
+def _preserve_hidden_flags(
+    original_data: dict[str, Any] | None,
+    improved_data: dict[str, Any],
+) -> dict[str, Any]:
+    """Preserve per-entry visibility across tailoring.
+
+    ``isHidden`` is a user layout choice, not resume content — the LLM never
+    sets it, and the full-output improve path rebuilds entries from scratch,
+    which would silently unhide entries the user deliberately hid.
+    """
+    if not original_data:
+        return improved_data
+
+    result = copy.deepcopy(improved_data)
+
+    for section_key in _HIDEABLE_SECTION_KEYS:
+        orig_entries = original_data.get(section_key, [])
+        result_entries = result.get(section_key, [])
+        if isinstance(orig_entries, list) and isinstance(result_entries, list):
+            _restore_hidden_flags_in_items(orig_entries, result_entries)
+
+    orig_custom = original_data.get("customSections", {})
+    result_custom = result.get("customSections", {})
+    if isinstance(orig_custom, dict) and isinstance(result_custom, dict):
+        for section_key, orig_section in orig_custom.items():
+            if not isinstance(orig_section, dict):
+                continue
+            result_section = result_custom.get(section_key)
+            if not isinstance(result_section, dict):
+                continue
+            orig_items = orig_section.get("items", [])
+            result_items = result_section.get("items", [])
+            if isinstance(orig_items, list) and isinstance(result_items, list):
+                _restore_hidden_flags_in_items(orig_items, result_items)
+
+    return result
+
+
 def _preserve_original_skills(
     original_data: dict[str, Any] | None,
     improved_data: dict[str, Any],
@@ -1070,6 +1146,7 @@ async def _improve_preview_flow(
         improved_data = restore_dates_from_markdown(improved_data, original_markdown)
     improved_data = _preserve_original_skills(original_resume_data, improved_data)
     improved_data = _protect_custom_sections(original_resume_data, improved_data)
+    improved_data = _preserve_hidden_flags(original_resume_data, improved_data)
 
     # Multi-pass refinement: keyword injection, AI phrase removal, alignment validation
     refinement_stats: RefinementStats | None = None
@@ -1571,6 +1648,7 @@ async def improve_resume_endpoint(
             improved_data = restore_dates_from_markdown(improved_data, original_markdown)
         improved_data = _preserve_original_skills(original_resume_data, improved_data)
         improved_data = _protect_custom_sections(original_resume_data, improved_data)
+        improved_data = _preserve_hidden_flags(original_resume_data, improved_data)
 
         # Multi-pass refinement: keyword injection, AI phrase removal, alignment validation
         refinement_stats: RefinementStats | None = None

@@ -173,6 +173,10 @@
       "unknownSectionType": "Unknown section type: {type}",
       "unknownDefaultSection": "Unknown default section: {section}"
     },
+    "listItem": {
+      "hideEntry": "Hide entry",
+      "showEntry": "Show entry"
+    },
     "sectionHeader": {
       "renameSection": "Rename section",
       "customTag": "Custom",

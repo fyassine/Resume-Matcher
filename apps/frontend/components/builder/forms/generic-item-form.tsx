@@ -16,7 +16,7 @@ const RichTextEditor = dynamic(
     ),
   }
 );
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Eye, EyeOff } from 'lucide-react';
 import type { CustomSectionItem } from '@/components/dashboard/resume-component';
 import { useTranslations } from '@/lib/i18n';
 
@@ -89,6 +89,12 @@ export const GenericItemForm: React.FC<GenericItemFormProps> = ({
     onChange(items.filter((item) => item.id !== id));
   };
 
+  // Per-entry visibility: hidden entries stay in the form but are dropped
+  // from the rendered resume / PDF.
+  const handleToggleHidden = (id: number) => {
+    onChange(items.map((item) => (item.id === id ? { ...item, isHidden: !item.isHidden } : item)));
+  };
+
   const handleChange = (id: number, field: keyof CustomSectionItem, value: string | string[]) => {
     onChange(
       items.map((item) => {
@@ -152,17 +158,44 @@ export const GenericItemForm: React.FC<GenericItemFormProps> = ({
 
       <div className="space-y-8">
         {items.map((item) => (
-          <div key={item.id} className="p-6 border border-black bg-paper-tint relative group">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity text-destructive hover:text-destructive hover:bg-destructive/10"
-              onClick={() => handleRemove(item.id)}
-              aria-label={t('a11y.removeItem')}
-              title={t('a11y.removeItem')}
-            >
-              <Trash2 className="w-4 h-4" />
-            </Button>
+          <div
+            key={item.id}
+            className={`p-6 border border-black bg-paper-tint relative group ${
+              item.isHidden ? 'opacity-60' : ''
+            }`}
+          >
+            <div className="absolute top-2 right-2 flex items-center gap-1">
+              {item.isHidden && (
+                <span className="font-mono text-[10px] uppercase tracking-wider text-orange-600 bg-white px-1.5 py-0.5 border border-orange-500">
+                  {t('builder.sectionHeader.hiddenFromPdfTag')}
+                </span>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="text-steel-grey"
+                onClick={() => handleToggleHidden(item.id)}
+                aria-pressed={item.isHidden ?? false}
+                aria-label={
+                  item.isHidden ? t('builder.listItem.showEntry') : t('builder.listItem.hideEntry')
+                }
+                title={
+                  item.isHidden ? t('builder.listItem.showEntry') : t('builder.listItem.hideEntry')
+                }
+              >
+                {item.isHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="opacity-0 group-hover:opacity-100 transition-opacity text-destructive hover:text-destructive hover:bg-destructive/10"
+                onClick={() => handleRemove(item.id)}
+                aria-label={t('a11y.removeItem')}
+                title={t('a11y.removeItem')}
+              >
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 pr-8">
               <div className="space-y-2">
