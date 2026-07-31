@@ -208,16 +208,9 @@ export default function ResumeViewerPage() {
         profilePhoto ?? undefined,
         resumeData ?? undefined
       );
-      const userName = resumeData?.personalInfo?.name?.trim() || null;
       const targetCompany = resumeData?.personalInfo?.targetCompany?.trim() || null;
       const targetJobTitle = resumeData?.personalInfo?.targetJobTitle?.trim() || null;
-      const filename = buildResumeFilename(
-        userName,
-        targetCompany,
-        resumeId,
-        'resume',
-        targetJobTitle
-      );
+      const filename = buildResumeFilename(targetCompany, resumeId, 'resume', targetJobTitle);
       downloadBlobAsFile(blob, filename);
       setShowDownloadSuccessDialog(true);
     } catch (err) {

@@ -832,17 +832,10 @@ const ResumeBuilderContent = () => {
         profilePhoto ?? undefined,
         resumeData
       );
-      const userName = resumeData.personalInfo?.name?.trim() || null;
       const targetCompany =
         resumeData.personalInfo?.targetCompany?.trim() || getCompanyFromTitle(resumeTitle);
       const targetJobTitle = resumeData.personalInfo?.targetJobTitle?.trim() || null;
-      const filename = buildResumeFilename(
-        userName,
-        targetCompany,
-        resumeId,
-        'resume',
-        targetJobTitle
-      );
+      const filename = buildResumeFilename(targetCompany, resumeId, 'resume', targetJobTitle);
       downloadBlobAsFile(blob, filename);
       showNotification(t('builder.alerts.downloadSuccess'), 'success');
     } catch (error) {
@@ -892,17 +885,10 @@ const ResumeBuilderContent = () => {
     try {
       setIsDownloading(true);
       const blob = await downloadCoverLetterPdf(resumeId, templateSettings.pageSize, uiLanguage);
-      const userName = resumeData.personalInfo?.name?.trim() || null;
       const targetCompany =
         resumeData.personalInfo?.targetCompany?.trim() || getCompanyFromTitle(resumeTitle);
       const targetJobTitle = resumeData.personalInfo?.targetJobTitle?.trim() || null;
-      const filename = buildResumeFilename(
-        userName,
-        targetCompany,
-        resumeId,
-        'cover-letter',
-        targetJobTitle
-      );
+      const filename = buildResumeFilename(targetCompany, resumeId, 'cover-letter', targetJobTitle);
       downloadBlobAsFile(blob, filename);
     } catch (error) {
       console.error('Failed to download cover letter:', error);
