@@ -8,6 +8,7 @@ import {
   getSectionMeta,
   getSortedSections,
   localizeDefaultSectionMeta,
+  stripHiddenItems,
   withLocalizedDefaultSections,
 } from '@/lib/utils/section-helpers';
 
@@ -140,5 +141,98 @@ describe('withLocalizedDefaultSections', () => {
     expect(out.sectionMeta).toHaveLength(DEFAULT_SECTION_META.length);
     const summary = out.sectionMeta!.find((s) => s.id === 'summary');
     expect(summary!.displayName).toBe('t:resume.sections.summary');
+  });
+});
+
+describe('stripHiddenItems', () => {
+  it('drops individually hidden entries from a built-in item list', () => {
+    const data = {
+      workExperience: [
+        { id: 1, title: 'Kept' },
+        { id: 2, title: 'Hidden', isHidden: true },
+      ],
+    } as unknown as ResumeData;
+
+    const out = stripHiddenItems(data);
+
+    expect(out.workExperience).toHaveLength(1);
+    expect(out.workExperience![0].title).toBe('Kept');
+  });
+
+  it('drops hidden entries from every hideable section', () => {
+    const data = {
+      workExperience: [{ id: 1, isHidden: true }],
+      research: [{ id: 1, isHidden: true }],
+      education: [{ id: 1, isHidden: true }],
+      personalProjects: [{ id: 1, isHidden: true }],
+      hobbies: [{ id: 1, isHidden: true }],
+    } as unknown as ResumeData;
+
+    const out = stripHiddenItems(data);
+
+    expect(out.workExperience).toEqual([]);
+    expect(out.research).toEqual([]);
+    expect(out.education).toEqual([]);
+    expect(out.personalProjects).toEqual([]);
+    expect(out.hobbies).toEqual([]);
+  });
+
+  it('drops hidden entries inside custom sections', () => {
+    const data = {
+      customSections: {
+        custom_1: {
+          sectionType: 'itemList',
+          items: [
+            { id: 1, title: 'Kept' },
+            { id: 2, title: 'Hidden', isHidden: true },
+          ],
+        },
+      },
+    } as unknown as ResumeData;
+
+    const out = stripHiddenItems(data);
+
+    expect(out.customSections!.custom_1.items).toHaveLength(1);
+    expect(out.customSections!.custom_1.items![0].title).toBe('Kept');
+  });
+
+  it('does not mutate the input (the builder keeps editing hidden entries)', () => {
+    const data = {
+      workExperience: [
+        { id: 1, title: 'Kept' },
+        { id: 2, title: 'Hidden', isHidden: true },
+      ],
+      customSections: {
+        custom_1: { sectionType: 'itemList', items: [{ id: 1, isHidden: true }] },
+      },
+    } as unknown as ResumeData;
+
+    stripHiddenItems(data);
+
+    expect(data.workExperience).toHaveLength(2);
+    expect(data.customSections!.custom_1.items).toHaveLength(1);
+  });
+
+  it('returns the same reference when nothing is hidden', () => {
+    const data = {
+      workExperience: [{ id: 1, title: 'Kept' }],
+      customSections: {
+        custom_1: { sectionType: 'itemList', items: [{ id: 1 }] },
+      },
+    } as unknown as ResumeData;
+
+    expect(stripHiddenItems(data)).toBe(data);
+  });
+
+  it('leaves untouched sections alone and tolerates missing data', () => {
+    const data = {
+      summary: 'kept',
+      workExperience: [{ id: 1, isHidden: true }],
+    } as unknown as ResumeData;
+
+    const out = stripHiddenItems(data);
+
+    expect(out.summary).toBe('kept');
+    expect(stripHiddenItems({} as ResumeData)).toEqual({});
   });
 });

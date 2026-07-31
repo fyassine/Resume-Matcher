@@ -160,6 +160,10 @@
       "unknownSectionType": "未知板块类型：{type}",
       "unknownDefaultSection": "未知默认板块：{section}"
     },
+    "listItem": {
+      "hideEntry": "Hide entry",
+      "showEntry": "Show entry"
+    },
     "sectionHeader": {
       "renameSection": "重命名板块",
       "customTag": "自定义",

@@ -89,6 +89,12 @@ export const ResearchForm: React.FC<ResearchFormProps> = ({ data, onChange }) =>
     onChange(data.filter((item) => item.id !== id));
   };
 
+  // Per-entry visibility: hidden entries stay in the form but are dropped
+  // from the rendered resume / PDF.
+  const handleToggleHidden = (id: number) => {
+    onChange(data.map((item) => (item.id === id ? { ...item, isHidden: !item.isHidden } : item)));
+  };
+
   const handleChange = (id: number, field: keyof Experience, value: string | string[]) => {
     onChange(
       data.map((item) => {
@@ -172,7 +178,12 @@ export const ResearchForm: React.FC<ResearchFormProps> = ({ data, onChange }) =>
           >
             <div className="space-y-8">
               {data.map((item) => (
-                <DraggableListItem key={item.id} id={item.id}>
+                <DraggableListItem
+                  key={item.id}
+                  id={item.id}
+                  isHidden={item.isHidden}
+                  onToggleHidden={() => handleToggleHidden(item.id)}
+                >
                   <div className="p-6 border border-black bg-paper-tint relative group">
                     <Button
                       variant="ghost"
