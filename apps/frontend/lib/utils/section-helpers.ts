@@ -5,7 +5,12 @@
  * getting default sections, sorting, and managing custom sections.
  */
 
-import type { ResumeData, SectionMeta, SectionType } from '@/components/dashboard/resume-component';
+import type {
+  CustomSection,
+  ResumeData,
+  SectionMeta,
+  SectionType,
+} from '@/components/dashboard/resume-component';
 import type { TemplateType } from '@/lib/types/template-settings';
 
 export type TranslationFunction = (key: string, params?: Record<string, string | number>) => string;
@@ -270,6 +275,73 @@ export function getColumnSections(
  */
 export function getAllSections(resumeData: ResumeData): SectionMeta[] {
   return [...getSectionMeta(resumeData)].sort((a, b) => a.order - b.order);
+}
+
+/** Item-list fields on ResumeData whose entries can be hidden individually. */
+const HIDEABLE_ITEM_KEYS = [
+  'workExperience',
+  'research',
+  'education',
+  'personalProjects',
+  'hobbies',
+] as const;
+
+function isVisibleItem(item: { isHidden?: boolean }): boolean {
+  return !item.isHidden;
+}
+
+/**
+ * Drop individually hidden entries (a single job, project, degree, …) from
+ * resume data before rendering.
+ *
+ * The builder forms keep working on the unfiltered data so hidden entries
+ * stay editable; only the rendered resume (preview + PDF) sees the filtered
+ * copy. Sections left with no visible entries render as empty arrays, which
+ * every template already treats as "omit the section".
+ *
+ * Returns the original object when nothing is hidden, so React can skip
+ * re-rendering the templates in the common case.
+ */
+export function stripHiddenItems(resumeData: ResumeData): ResumeData {
+  let changed = false;
+  const next: ResumeData = { ...resumeData };
+
+  for (const key of HIDEABLE_ITEM_KEYS) {
+    const items = resumeData[key];
+    if (!items?.length) continue;
+    const visible = items.filter(isVisibleItem);
+    if (visible.length === items.length) continue;
+    // Each key is a distinct item type; the filter preserves the element type.
+    (next as Record<string, unknown>)[key] = visible;
+    changed = true;
+  }
+
+  if (resumeData.customSections) {
+    const nextCustom: Record<string, CustomSection> = {};
+    let customChanged = false;
+
+    for (const [key, section] of Object.entries(resumeData.customSections)) {
+      const items = section.items;
+      if (!items?.length) {
+        nextCustom[key] = section;
+        continue;
+      }
+      const visible = items.filter(isVisibleItem);
+      if (visible.length === items.length) {
+        nextCustom[key] = section;
+        continue;
+      }
+      nextCustom[key] = { ...section, items: visible };
+      customChanged = true;
+    }
+
+    if (customChanged) {
+      next.customSections = nextCustom;
+      changed = true;
+    }
+  }
+
+  return changed ? next : resumeData;
 }
 
 /**

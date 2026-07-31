@@ -18,6 +18,7 @@ import {
   settingsToCssVars,
 } from '@/lib/types/template-settings';
 import baseStyles from '@/components/resume/styles/_base.module.css';
+import { stripHiddenItems } from '@/lib/utils/section-helpers';
 
 export interface PersonalInfo {
   name?: string;
@@ -35,7 +36,18 @@ export interface PersonalInfo {
   photoUrl?: string;
 }
 
-export interface Experience {
+/**
+ * Per-entry visibility.
+ *
+ * Mirrors SectionMeta.isVisible but at the individual-entry level, so a single
+ * job or project can be kept in the builder yet omitted from the rendered
+ * resume. Absent/false means visible — existing resumes need no migration.
+ */
+export interface HideableItem {
+  isHidden?: boolean;
+}
+
+export interface Experience extends HideableItem {
   id: number;
   title?: string;
   company?: string;
@@ -46,7 +58,7 @@ export interface Experience {
   description?: string[];
 }
 
-export interface Education {
+export interface Education extends HideableItem {
   id: number;
   institution?: string;
   degree?: string;
@@ -54,7 +66,7 @@ export interface Education {
   description?: string;
 }
 
-export interface Project {
+export interface Project extends HideableItem {
   id: number;
   name?: string;
   role?: string;
@@ -64,7 +76,7 @@ export interface Project {
   description?: string[];
 }
 
-export interface Hobby {
+export interface Hobby extends HideableItem {
   id: number;
   name?: string;
   where?: string;
@@ -125,7 +137,7 @@ export interface SectionMeta {
 }
 
 // Generic item for custom item-based sections
-export interface CustomSectionItem {
+export interface CustomSectionItem extends HideableItem {
   id: number;
   title?: string; // Primary title
   subtitle?: string; // Secondary info (company, institution, etc.)
@@ -182,13 +194,18 @@ interface ResumeProps {
  *   contacts) lives at the top of the right sidebar instead of a top header
  */
 const Resume: React.FC<ResumeProps> = ({
-  resumeData,
+  resumeData: rawResumeData,
   template = 'swiss-single',
   settings,
   additionalSectionLabels,
   sectionHeadings,
   fallbackLabels,
 }) => {
+  // Individually hidden entries are dropped here, at the single point every
+  // template (and the PDF renderer) funnels through, so no template needs to
+  // know about per-entry visibility.
+  const resumeData = React.useMemo(() => stripHiddenItems(rawResumeData), [rawResumeData]);
+
   // Merge provided settings with defaults
   const mergedSettings: TemplateSettings = {
     ...DEFAULT_TEMPLATE_SETTINGS,
